@@ -56,7 +56,9 @@ played. A line above the timeline says what just happened: each letter typed,
 each word popped or missed, each level, with mistakes in red, and the
 timeline has a red tick at every miss. `Space` plays and pauses, `←` `→` step
 back and forward one of those events at a time, dragging the timeline seeks,
-and `Esc` or Done goes back to the game over panel.
+and `Esc` or Done goes back to the game over panel. It plays at 0.5×, 1×, 2×
+or 4×, as the sudoku game's replay does; the speed picked last is remembered
+in this browser.
 
 **Settings**, kept in this browser's local storage:
 

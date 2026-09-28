@@ -241,6 +241,12 @@
             <input id="replaySeek" class="replay-seek" type="range" min="0" max="0" step="1" value="0" aria-label="Replay position">
         </div>
         <div class="replay-controls">
+            <div class="mode-toggle replay-speed" id="replaySpeed" role="radiogroup" aria-label="Replay speed">
+                <button class="mode-btn" type="button" role="radio" aria-checked="false" data-speed="0.5">0.5×</button>
+                <button class="mode-btn active" type="button" role="radio" aria-checked="true" data-speed="1">1×</button>
+                <button class="mode-btn" type="button" role="radio" aria-checked="false" data-speed="2">2×</button>
+                <button class="mode-btn" type="button" role="radio" aria-checked="false" data-speed="4">4×</button>
+            </div>
             <div class="replay-steps">
                 <button id="replayBack" class="glass-btn small" type="button" aria-label="Back a step" aria-keyshortcuts="ArrowLeft">
                     <span data-icon="stepBack"></span>

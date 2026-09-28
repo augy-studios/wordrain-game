@@ -877,8 +877,13 @@ export function initGame() {
   const replayBar = $("replayBar");
   const seek = $("replaySeek");
   const caption = $("replayCaption");
-  const replay = { on: false, playing: false, t: 0, frame: 0, ev: -1 };
+  const replay = { on: false, playing: false, t: 0, frame: 0, ev: -1, speed: 1 };
   const views = new Map(); // drops as the replay draws them, by id
+
+  // The same speeds as the sudoku game's replay. The one picked last is
+  // remembered in this browser.
+  const REPLAY_SPEEDS = [0.5, 1, 2, 4];
+  const SPEED_KEY = "wordrain.replaySpeed";
 
   const clock = (seconds) => {
     const s = Math.floor(seconds);
@@ -937,6 +942,24 @@ export function initGame() {
     caption.setAttribute("aria-live", playing ? "off" : "polite");
   }
 
+  // A replay that is playing goes on at the new pace from where it is.
+  function setReplaySpeed(speed, { save = true } = {}) {
+    if (!REPLAY_SPEEDS.includes(speed)) return;
+    replay.speed = speed;
+    if (save) {
+      try {
+        localStorage.setItem(SPEED_KEY, String(speed));
+      } catch {
+        // Kept for this page view only.
+      }
+    }
+    $("replaySpeed").querySelectorAll("[data-speed]").forEach((el) => {
+      const on = Number(el.dataset.speed) === speed;
+      el.classList.toggle("active", on);
+      el.setAttribute("aria-checked", String(on));
+    });
+  }
+
   // Jumps to frame i, counting the events before it as seen, without their splashes.
   function replayFrom(i) {
     particles.length = 0;
@@ -963,12 +986,13 @@ export function initGame() {
     else if (event.kind === "miss") splash(event.x, event.y, true);
   }
 
-  // Game time runs as it did, so the replay goes at the pace the game did.
+  // Game time runs as it did, times the speed picked, so at 1× the replay
+  // goes at the pace the game did. Splashes keep their own pace.
   function updateReplay(dt) {
     updateParticles(dt);
     if (!replay.playing) return;
     const frames = rec.frames;
-    replay.t += dt;
+    replay.t += dt * replay.speed;
     let i = replay.frame;
     while (i + 1 < frames.length && frames[i + 1].t <= replay.t) i += 1;
     replay.frame = i;
@@ -1285,6 +1309,15 @@ export function initGame() {
   $("replayBack").addEventListener("click", () => stepReplay(-1));
   $("replayForward").addEventListener("click", () => stepReplay(1));
   $("replayClose").addEventListener("click", closeReplay);
+  $("replaySpeed").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-speed]");
+    if (btn) setReplaySpeed(Number(btn.dataset.speed));
+  });
+  try {
+    setReplaySpeed(Number(localStorage.getItem(SPEED_KEY)), { save: false });
+  } catch {
+    // Unreadable or blocked storage: 1×.
+  }
   // A click or tap on a replay button leaves focus where it was, so Space
   // goes on playing and pausing rather than pressing that button again.
   replayBar.querySelectorAll("button").forEach((btn) => btn.addEventListener("pointerdown", (e) => e.preventDefault()));

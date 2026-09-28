@@ -475,21 +475,47 @@ body.replaying .hud-pause { visibility: hidden; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
-/* Step back, play, step forward in the middle, Done at the end. */
+/* The speed at the start, step back, play, step forward in the middle, Done
+   at the end. */
 .replay-controls {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  gap: 6px 10px;
+}
+.replay-speed {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  grid-template-columns: repeat(4, auto);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+}
+.replay-speed .mode-btn {
+  padding: 6px 8px;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }
 .replay-steps {
   grid-column: 2;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 .replay-close {
   grid-column: 3;
+  grid-row: 1;
   justify-self: end;
+}
+/* No room beside the steps on a phone: the speed gets a row of its own. */
+@media (max-width: 520px) {
+  .replay-speed {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+  }
 }
 /* Nested in the bar's glass, like the on-screen keyboard's head. */
 .replay-bar .glass-btn {
