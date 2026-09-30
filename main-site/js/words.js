@@ -52,6 +52,27 @@ export function longChanceAt(time) {
   return LONG_CHANCE_START + stageAt(time) * (LONG_CHANCE_END - LONG_CHANCE_START);
 }
 
+// Slurs aimed at groups of people, never dealt whatever the list holds. Exact
+// words, not substrings, so niggle, spicy and scrape stay. Ordinary swearing
+// is not listed here.
+const SLURS = new Set([
+  "nigga", "niggas", "niggaz", "nigger", "niggers",
+  "negro", "negros", "negroes", "negroid", "negroids",
+  "fag", "fags", "fagged", "fagging", "fagot", "fagots", "faggot", "faggots",
+  "dyke", "dykes", "dyked",
+  "chink", "chinks", "gook", "gooks", "coon", "coons",
+  "wetback", "wetbacks", "gringo", "gringos",
+  "redskin", "redskins", "squaw", "squaws",
+  "mulatto", "mulattos", "mulattoes", "coolie", "coolies",
+  "gyp", "gyps", "gypped", "gypping",
+  "retard", "retards", "retarded", "spastic", "spastics", "spaz",
+  "mongoloid", "mongoloids", "mongolism",
+]);
+
+// ALL CAPS entries are acronyms (NASA, URLs, BBSes), which make poor drops.
+// Capitalised names are kept, lowercased.
+const ACRONYM = /^[A-Z]{2,}(e?s)?$/;
+
 // Buckets by length, from either { "4": [...], "5": [...] } or { words: [...] }.
 // Only plain a to z words are kept: the on-screen keyboard has nothing else.
 // Duplicates are dropped, so a word listed twice is not twice as likely.
@@ -59,8 +80,10 @@ export function normalizeWords(json) {
   const seen = new Set();
   const buckets = {};
   const push = (w) => {
-    const clean = String(w ?? "").trim().toLowerCase();
-    if (!/^[a-z]+$/.test(clean) || seen.has(clean)) return;
+    const raw = String(w ?? "").trim();
+    if (ACRONYM.test(raw)) return;
+    const clean = raw.toLowerCase();
+    if (!/^[a-z]+$/.test(clean) || SLURS.has(clean) || seen.has(clean)) return;
     seen.add(clean);
     (buckets[clean.length] ||= []).push(clean);
   };
