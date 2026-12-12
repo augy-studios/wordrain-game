@@ -6,33 +6,18 @@ import { api } from "./api.js";
 import { icon } from "./icons.js";
 import { openLeaderboard } from "./leaderboard.js";
 import { getSettings, saveSettings } from "./settings.js";
-import {
-  FIRST_SPAWN_MS,
-  PROFILES,
-  WATER_EASE_SECONDS,
-  WATER_FULL,
-  doubleChance,
-  levelAt,
-  spawnIntervalMs,
-  speedMultiplier,
-  waterAfter,
-  wordScore,
-} from "./rules.js";
+import { PROFILES } from "./rules.js";
 import { Recording } from "./replay.js";
-import { cleanSeed, makeSeed, seededRandom } from "./seed.js";
-import { FALLBACK_WORDS, createWordPicker, normalizeWords } from "./words.js";
+import { cleanSeed, makeSeed } from "./seed.js";
+import { BASE_RADIUS, Field, PILL_GAP, PILL_HEIGHT, PILL_PAD, lowest } from "./sim.js";
+import { normalizeWords } from "./words.js";
 
 const WORDLIST_URL = "/wordlist.json";
 
-const MAX_DROPS = 100;
 const SPACE_RESTART_DELAY_MS = 800;
 const AUTOPLAY_KEY_MS = 25;
 const AUTOPLAY_WORD_MS = 75;
 const TRIPLE_TAP_MS = 400;
-const BASE_RADIUS = 18;
-const PILL_HEIGHT = 24;
-const PILL_GAP = 4;
-const PILL_PAD = 8;
 const WORD_FONT = '15px "Nova Round", "Segoe UI", sans-serif';
 const BADGE_FONT = '12px "Jua", "Segoe UI", sans-serif';
 
@@ -144,20 +129,38 @@ export function initGame() {
   let width = 0;
   let height = 0;
   let palette = readPalette();
-  let profile = PROFILES.keyboard;
   let useVK = false;
 
-  // Swapped for each drop's own stream in spawnDrop.
-  let wordRandom = Math.random;
-  const words = createWordPicker(normalizeWords({ words: FALLBACK_WORDS }), () => wordRandom());
-
-  let nextId = 1;
+  // The game itself: drops, typing, water and the log. This file draws it,
+  // feeds it keys and shows what it reports.
+  const measureText = (word) => {
+    ctx.font = WORD_FONT;
+    return ctx.measureText(word).width;
+  };
+  const field = new Field({
+    measure: (word) => measureText(word),
+    ignoreWrong: () => getSettings().ignore_wrong,
+    hooks: {
+      note: (kind, text, extra) => note(kind, text, extra),
+      splash: (x, y, isMiss) => splash(x, y, isMiss),
+      stats: () => renderStats(),
+      buffer: () => renderBuffer(),
+      reject: () => rejectKey(),
+      spawned: (drop) => rec.drops.set(drop.id, drop),
+      ended: (finished) => onGameEnded(finished),
+    },
+  });
+  const state = field.state;
+  const play = field.play;
   let gameNumber = 0;
   const particles = [];
-  const play = { top: 0, bottom: 0 };
-
-  const state = {};
   let run = null; // this game's leaderboard run
+  // A network race: "host" when this device runs every player's field, "guest"
+  // when the host runs this player's and sends it back. See js/race.js.
+  let racing = null;
+  let remote = null; // a guest's window onto its field, set by attachRemote
+  let raceAdvance = null; // the host's step for every field, own included
+  let raceHooks = null;
   let result = null; // the finished game, kept so the submit can be retried
   let autoplay = false; // F2, or three quick taps on the level; deliberately not shown anywhere
   let rec = new Recording(); // this game, for the replay once it ends
@@ -169,6 +172,7 @@ export function initGame() {
     // The element's own size, so the bitmap is never stretched to fit it.
     width = canvas.clientWidth;
     height = canvas.clientHeight;
+    field.width = width;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -190,8 +194,8 @@ export function initGame() {
     play.bottom = bottom;
   }
 
-  const playHeight = () => Math.max(1, play.bottom - play.top);
-  const waterTop = () => play.bottom - playHeight() * state.waterLevel;
+  const playHeight = () => field.playHeight();
+  const waterTop = () => field.waterTop();
 
   /* ---- Words ---- */
 
@@ -201,7 +205,7 @@ export function initGame() {
     try {
       const response = await fetch(WORDLIST_URL);
       if (!response.ok) throw new Error(`${response.status}`);
-      words.load(normalizeWords(await response.json()));
+      field.loadWords(normalizeWords(await response.json()));
     } catch (cause) {
       console.warn("word list did not load, using the built in words:", cause);
     }
@@ -209,177 +213,72 @@ export function initGame() {
 
   /* ---- Drops ---- */
 
-  class Drop {
-    constructor(word, isDouble, random) {
-      this.id = nextId++;
-      this.spawnedAt = Math.floor(state.time * 1000);
-      this.word = word;
-      this.isDouble = isDouble;
-      this.r = BASE_RADIUS * (isDouble ? 2 : 1);
-      // Fixed at spawn, so a drop keeps the pace it started with.
-      this.mult = speedMultiplier(state.time, state.level) * (isDouble ? 0.95 : 1);
-      this.drift = between(random, -10, 10);
-      this.dead = false;
-      this.measure();
-      const half = this.halfWidth();
-      // Drawn even on a screen too narrow to use it, so the stream stays in step.
-      const across = random();
-      this.x = width > half * 2 ? half + across * (width - half * 2) : width / 2;
-      this.y = play.top - this.r;
-    }
+  // A drop as it is drawn: anything with its place, size and word, which is
+  // a simulated drop, a replay's, or a networked guest's.
+  function drawDrop(d, isTarget, typed) {
+    const { x, y, r } = d;
 
-    measure() {
-      ctx.font = WORD_FONT;
-      this.textWidth = ctx.measureText(this.word).width;
-    }
+    teardrop(ctx, x, y, r);
+    ctx.fillStyle = rgba(d.isDouble ? palette.fillStrong : palette.fill);
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = rgba(palette.brandInk, 0.55);
+    ctx.stroke();
 
-    pillWidth() {
-      return this.textWidth + PILL_PAD * 2;
-    }
-
-    halfWidth() {
-      return Math.max(this.r * 1.1, this.pillWidth() / 2) + 6;
-    }
-
-    // The lowest point of the drop and its word, which is what meets the water.
-    bottom() {
-      return this.y + this.r + PILL_GAP + PILL_HEIGHT;
-    }
-
-    update(dt) {
-      this.y += (playHeight() / profile.fallSeconds) * this.mult * dt;
-      this.x += Math.sin((state.time + this.id) * 0.6) * 10 * dt + this.drift * dt * 0.15;
-      const half = this.halfWidth();
-      this.x = width > half * 2 ? clamp(this.x, half, width - half) : width / 2;
-      if (this.bottom() >= waterTop()) {
-        this.dead = true;
-        onMiss(this);
-      }
-    }
-
-    draw(isTarget, typed) {
-      const { x, y, r } = this;
-
-      teardrop(ctx, x, y, r);
-      ctx.fillStyle = rgba(this.isDouble ? palette.fillStrong : palette.fill);
+    if (d.isDouble) {
+      const bx = x + r * 0.62;
+      const by = y - r * 0.62;
+      ctx.beginPath();
+      ctx.arc(bx, by, 10, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(palette.brandInk);
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = rgba(palette.brandInk, 0.55);
-      ctx.stroke();
-
-      if (this.isDouble) {
-        const bx = x + r * 0.62;
-        const by = y - r * 0.62;
-        ctx.beginPath();
-        ctx.arc(bx, by, 10, 0, Math.PI * 2);
-        ctx.fillStyle = rgba(palette.brandInk);
-        ctx.fill();
-        ctx.font = BADGE_FONT;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = rgba(palette.page);
-        ctx.fillText("2", bx, by + 1);
-      }
-
-      if (isTarget) {
-        ctx.beginPath();
-        ctx.arc(x, y, r + 7, 0, Math.PI * 2);
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = rgba(palette.brandInk);
-        ctx.stroke();
-      }
-
-      // The word, on its own pill so it reads over anything: other drops,
-      // the page, the water's edge. The target's pill is a brand fill with
-      // --on-brand text, and the letters typed so far are underlined.
-      const w = this.pillWidth();
-      const px = x - w / 2;
-      const py = y + r + PILL_GAP;
-      roundRect(ctx, px, py, w, PILL_HEIGHT, PILL_HEIGHT / 2);
-      ctx.fillStyle = rgba(isTarget ? palette.fillStrong : palette.strong);
-      ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = rgba(palette.ink, 0.18);
-      ctx.stroke();
-
-      ctx.font = WORD_FONT;
-      ctx.textAlign = "left";
+      ctx.font = BADGE_FONT;
+      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = rgba(isTarget ? palette.onBrand : palette.ink);
-      ctx.fillText(this.word, px + PILL_PAD, py + PILL_HEIGHT / 2 + 1);
+      ctx.fillStyle = rgba(palette.page);
+      ctx.fillText("2", bx, by + 1);
+    }
 
-      if (isTarget && typed > 0) {
-        const typedWidth = ctx.measureText(this.word.slice(0, typed)).width;
-        ctx.fillRect(px + PILL_PAD, py + PILL_HEIGHT - 5, typedWidth, 2);
-      }
+    if (isTarget) {
+      ctx.beginPath();
+      ctx.arc(x, y, r + 7, 0, Math.PI * 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = rgba(palette.brandInk);
+      ctx.stroke();
+    }
+
+    // The word, on its own pill so it reads over anything: other drops,
+    // the page, the water's edge. The target's pill is a brand fill with
+    // --on-brand text, and the letters typed so far are underlined.
+    const w = pillWidth(d);
+    const px = x - w / 2;
+    const py = y + r + PILL_GAP;
+    roundRect(ctx, px, py, w, PILL_HEIGHT, PILL_HEIGHT / 2);
+    ctx.fillStyle = rgba(isTarget ? palette.fillStrong : palette.strong);
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(palette.ink, 0.18);
+    ctx.stroke();
+
+    ctx.font = WORD_FONT;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = rgba(isTarget ? palette.onBrand : palette.ink);
+    ctx.fillText(d.word, px + PILL_PAD, py + PILL_HEIGHT / 2 + 1);
+
+    if (isTarget && typed > 0) {
+      const typedWidth = ctx.measureText(d.word.slice(0, typed)).width;
+      ctx.fillRect(px + PILL_PAD, py + PILL_HEIGHT - 5, typedWidth, 2);
     }
   }
 
-  // Each drop draws from streams of its own, keyed on the seed and its place
-  // in the game, rather than one stream for the whole game. The word picker
-  // draws more or fewer numbers depending on what is still falling, which
-  // depends on the typing; with one stream, a single word popped sooner would
-  // change every drop after it.
-  function spawnDrop() {
-    if (state.drops.length >= MAX_DROPS) return;
-    const n = state.spawned++;
-    wordRandom = seededRandom(`${state.seed}/${n}/word`);
-    const word = words.next({
-      time: state.time,
-      falling: state.drops.filter((d) => !d.dead).map((d) => d.word),
-    });
-    const random = seededRandom(`${state.seed}/${n}`);
-    const drop = new Drop(word, random() < doubleChance(state.time, state.level), random);
-    state.drops.push(drop);
-    rec.drops.set(drop.id, drop);
-  }
-
-  const lowest = (drops) => drops.reduce((best, d) => (!best || d.y > best.y ? d : best), null);
+  const pillWidth = (d) => d.textWidth + PILL_PAD * 2;
 
   /* ---- Scoring ---- */
-
-  // Every drop popped or landed, for the leaderboard API to replay. The
-  // format is rules.js's checkResult. Floored to the millisecond, so the
-  // level worked out from it is the level the game was on.
-  function record(drop, hit) {
-    state.log.push([drop.spawnedAt, Math.floor(state.time * 1000), drop.word, hit ? 1 : 0, drop.isDouble ? 1 : 0]);
-  }
 
   // A line for the replay to show, and to step to.
   function note(kind, text, extra) {
     rec.addEvent({ kind, text, t: state.time, ...extra });
-  }
-
-  const named = (drop) => `${drop.isDouble ? "double " : ""}"${drop.word}"`;
-
-  function onMiss(drop) {
-    record(drop, false);
-    const typing = drop.id === state.targetId && state.input;
-    note("miss", `Missed ${named(drop)}${typing ? ` with "${state.input}" typed` : ""}`, {
-      bad: true,
-      x: drop.x,
-      y: waterTop(),
-    });
-    state.misses += 1;
-    state.waterTarget = waterAfter(state.waterTarget, false, drop.isDouble);
-    splash(drop.x, waterTop(), true);
-    renderStats();
-  }
-
-  function pop(drop) {
-    record(drop, true);
-    const points = wordScore(drop.word.length, drop.isDouble, state.level);
-    note("pop", `Popped ${named(drop)}, +${points}`, { x: drop.x, y: drop.y });
-    drop.dead = true;
-    state.drops = state.drops.filter((d) => d !== drop);
-    state.words += 1;
-    state.score += points;
-    state.waterTarget = waterAfter(state.waterTarget, true, drop.isDouble);
-    splash(drop.x, drop.y, false);
-    state.input = "";
-    state.targetId = null;
-    renderBuffer();
-    renderStats();
   }
 
   /* ---- Particles ---- */
@@ -415,64 +314,12 @@ export function initGame() {
 
   /* ---- Typing ---- */
 
-  // The target is the lowest drop starting with what has been typed, and its
-  // progress is always the length of the buffer. Holding progress on the drop
-  // instead is what broke the old game: when the target moved to another
-  // drop with the same first letters, its count stayed at nought and the
-  // word could never be finished.
-  function refreshTarget({ clearIfLost = false } = {}) {
-    const hadTarget = state.targetId !== null;
-    const best = state.input ? lowest(state.drops.filter((d) => !d.dead && d.word.startsWith(state.input))) : null;
-    state.targetId = best ? best.id : null;
-    // The word being typed reached the water: start fresh rather than keep a
-    // buffer that now matches nothing.
-    if (clearIfLost && hadTarget && !best && state.input) {
-      state.input = "";
-      renderBuffer();
-    }
-  }
-
-  // What has been typed is now `next`: one more letter from a key, or
-  // anything at all from the device's keyboard, which can swipe or suggest
-  // a whole word, delete several letters, or autocorrect. A word matched in
-  // full pops; a start that matches nothing is refused when the setting says
-  // so, and the typing box goes back to what it was.
-  function applyTyped(next) {
-    if (!state.running || state.over) return;
-    const live = state.drops.filter((d) => !d.dead);
-
-    const exact = lowest(live.filter((d) => d.word === next));
-    if (exact) {
-      pop(exact);
-      return;
-    }
-    if (next && !live.some((d) => d.word.startsWith(next)) && getSettings().ignore_wrong) {
-      note("refused", `No word starts "${next}", so it was ignored`, { bad: true });
-      rejectKey();
-      renderBuffer();
-      return;
-    }
-    noteTyping(next);
-    state.input = next;
-    refreshTarget();
-    renderBuffer();
-  }
-
-  // The replay's line for the typing box going from what it holds to
-  // `next`. A start no falling word has is a mistake.
-  function noteTyping(next) {
-    const from = state.input;
-    const text = next.startsWith(from)
-      ? `Typed "${next}"`
-      : from.startsWith(next)
-        ? next ? `Deleted back to "${next}"` : `Deleted "${from}"`
-        : `Changed "${from}" to "${next}"`;
-    const fits = !next || state.drops.some((d) => !d.dead && d.word.startsWith(next));
-    note("type", fits ? text : `${text}, which starts no word`, { bad: !fits });
-  }
-
+  // Keys, from the typing box, the game's keys or the device's keyboard. In a
+  // network race as a guest they go to the host instead, which plays this
+  // player's field; see attachRemote.
   function typeChar(c) {
-    applyTyped(state.input + c);
+    if (remote) remote.key(c);
+    else field.typeChar(c);
   }
 
   // The typing box is a real text field, so tapping it on a phone opens the
@@ -480,24 +327,22 @@ export function initGame() {
   // whole of what has been typed.
   function onBufferInput() {
     const typed = buffer.value.toLowerCase().replace(/[^a-z]/g, "");
-    if (typed !== state.input) applyTyped(typed);
+    if (remote) {
+      remote.text(typed);
+      return;
+    }
+    if (typed !== state.input) field.applyTyped(typed);
     else renderBuffer();
   }
 
   function backspace() {
-    if (!state.running || state.over || !state.input) return;
-    noteTyping(state.input.slice(0, -1));
-    state.input = state.input.slice(0, -1);
-    refreshTarget();
-    renderBuffer();
+    if (remote) remote.back();
+    else field.backspace();
   }
 
   function clearInput() {
-    if (state.over) return;
-    if (state.input) note("type", `Cleared "${state.input}"`);
-    state.input = "";
-    state.targetId = null;
-    renderBuffer();
+    if (remote) remote.clear();
+    else field.clearInput();
   }
 
   function rejectKey() {
@@ -510,7 +355,8 @@ export function initGame() {
   // Only written when it differs, so a keyboard partway through composing a
   // word is not interrupted by the field being set to what it already holds.
   function renderBuffer() {
-    if (buffer.value !== state.input) buffer.value = state.input;
+    const shown = remote ? remote.typed() : state.input;
+    if (buffer.value !== shown) buffer.value = shown;
   }
 
   /* ---- Autoplay ---- */
@@ -535,6 +381,7 @@ export function initGame() {
   // On, it plays the game in hand, or a new one if that one is over. A game
   // it has touched cannot go on the leaderboard.
   function toggleAutoplay() {
+    if (racing) return;
     autoplay = !autoplay;
     if (!autoplay) return;
     if (state.over) {
@@ -651,7 +498,7 @@ export function initGame() {
     const next = pref === "always" || (pref === "auto" && isMobileLike());
     if (next === useVK && typingRow.parentElement) return;
     useVK = next;
-    profile = useVK ? PROFILES.touch : PROFILES.keyboard;
+    field.profile = useVK ? PROFILES.touch : PROFILES.keyboard;
     vk.hidden = !useVK;
     document.body.classList.toggle("vk-on", useVK);
     (useVK ? $("vkHead") : $("typingDock")).append(typingRow);
@@ -660,7 +507,8 @@ export function initGame() {
   /* ---- Pause, restart, game over ---- */
 
   function setPaused(paused, { focus = true } = {}) {
-    if (state.over || state.running === !paused) return;
+    // Nothing pauses a race: the other fields would run on.
+    if (state.over || state.running === !paused || (racing && paused)) return;
     state.running = !paused;
     $("pauseOverlay").classList.toggle("hidden", !paused);
     if (paused && focus) $("continueBtn").focus();
@@ -691,30 +539,7 @@ export function initGame() {
     gameNumber += 1;
     stopReplay();
     rec = new Recording();
-    words.reset();
-    Object.assign(state, {
-      seed,
-      spawned: 0,
-      running: true,
-      over: false,
-      overAt: 0,
-      score: 0,
-      misses: 0,
-      words: 0,
-      level: 1,
-      time: 0,
-      input: "",
-      targetId: null,
-      // Primed so the first drop comes in under a second.
-      spawnTimer: spawnIntervalMs(profile, 0, 1) - FIRST_SPAWN_MS,
-      waterLevel: 0,
-      waterTarget: 0,
-      wavePhase: 0,
-      drops: [],
-      log: [],
-      autoplayed: autoplay,
-      botTimer: 0,
-    });
+    field.reset(seed, { autoplayed: autoplay, botTimer: 0 });
     particles.length = 0;
     result = null;
     $("pauseOverlay").classList.add("hidden");
@@ -773,21 +598,24 @@ export function initGame() {
     restart(seed);
   }
 
-  function endGame() {
+  // The field reports its game ended: the water is full.
+  function onGameEnded(finished) {
+    // The next game is the reader's again.
+    autoplay = false;
+    showResult(finished);
+  }
+
+  // A guest's game, ended on the host, which sent the result back.
+  function remoteEnded(finished) {
+    if (state.over) return;
     state.running = false;
     state.over = true;
     state.overAt = performance.now();
-    note("end", "The water is full: game over", { bad: true });
-    // The next game is the reader's again.
-    autoplay = false;
-    result = {
-      score: state.score,
-      level: state.level,
-      words: state.words,
-      misses: state.misses,
-      durationMs: Math.round(state.time * 1000),
-      log: state.log,
-    };
+    showResult(finished);
+  }
+
+  function showResult(finished) {
+    result = finished;
 
     $("finalScore").textContent = String(result.score);
     $("finalLevel").textContent = String(result.level);
@@ -799,6 +627,8 @@ export function initGame() {
       ? "Autoplay played this game, so it cannot go on the leaderboard."
       : run?.failed
       ? "This game started without a connection, so it cannot go on the leaderboard."
+      : !run
+        ? "This page was reloaded during the race, so this game cannot go on the leaderboard."
       : result.words === 0
         ? "Pop at least one word to go on the leaderboard."
         : "";
@@ -812,6 +642,8 @@ export function initGame() {
 
     $("gameOverOverlay").classList.remove("hidden");
     $("playAgainBtn").focus();
+
+    raceHooks?.out(finished);
 
     if (!unavailable && prefs.auto_submit && prefs.name) submitAs(prefs.name, true);
   }
@@ -1025,13 +857,7 @@ export function initGame() {
     let view = views.get(id);
     if (!view) {
       const d = rec.drops.get(id);
-      view = Object.assign(Object.create(Drop.prototype), {
-        id,
-        word: d.word,
-        isDouble: d.isDouble,
-        r: d.r,
-        textWidth: d.textWidth,
-      });
+      view = { id, word: d.word, isDouble: d.isDouble, r: d.r, textWidth: d.textWidth };
       views.set(id, view);
     }
     return view;
@@ -1059,7 +885,7 @@ export function initGame() {
       const view = viewOf(f.pos[k]);
       view.x = f.pos[k + 1];
       view.y = f.pos[k + 2];
-      view.draw(view.id === f.target, typed);
+      drawDrop(view, view.id === f.target, typed);
     }
     drawParticles();
     ctx.restore();
@@ -1105,6 +931,14 @@ export function initGame() {
     if (e.target === buffer) {
       if (key !== " " && key !== "Escape" && key !== "F1" && key !== "F2") return;
     } else if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) {
+      return;
+    }
+
+    // In a race there is no restarting, pausing or autoplay: the host's
+    // Rematch is the only way on.
+    if (racing && (key === " " || key === "F1" || key === "F2")) {
+      // Space on a button still presses it: Leave race, Race again.
+      if (key !== " " || !(e.target instanceof Element && e.target.closest("button, a"))) e.preventDefault();
       return;
     }
 
@@ -1158,32 +992,7 @@ export function initGame() {
   /* ---- The loop ---- */
 
   function update(dt) {
-    state.time += dt;
-
-    const level = levelAt(state.time);
-    if (level !== state.level) {
-      state.level = level;
-      note("level", `Level ${level}`);
-      renderStats();
-    }
-
-    state.spawnTimer += dt * 1000;
-    if (state.spawnTimer >= spawnIntervalMs(profile, state.time, state.level)) {
-      state.spawnTimer = 0;
-      spawnDrop();
-    }
-
-    for (const d of state.drops) d.update(dt);
-    state.drops = state.drops.filter((d) => !d.dead);
-
-    const k = 1 - Math.exp(-dt / WATER_EASE_SECONDS);
-    state.waterLevel += (state.waterTarget - state.waterLevel) * k;
-    if (state.waterTarget >= 1 && state.waterLevel >= WATER_FULL) {
-      endGame();
-      return;
-    }
-
-    refreshTarget({ clearIfLost: true });
+    if (!field.update(dt)) return;
     if (autoplay) updateAutoplay(dt);
     updateParticles(dt);
   }
@@ -1230,10 +1039,42 @@ export function initGame() {
 
   function draw() {
     ctx.clearRect(0, 0, width, height);
+    if (remote) {
+      // A guest draws what the host last sent, carried on to now.
+      const v = remote.view(performance.now());
+      state.waterLevel = v.water;
+      drawWater(waterTop(), play.bottom);
+      const typed = remote.typed().length;
+      for (const d of v.drops) drawDrop(placed(d), d.id === v.target, typed);
+      drawParticles();
+      return;
+    }
     drawWater(waterTop(), play.bottom);
     const typed = state.input.length;
-    for (const d of state.drops) d.draw(d.id === state.targetId, typed);
+    for (const d of state.drops) drawDrop(d, d.id === state.targetId, typed);
     drawParticles();
+  }
+
+  // A guest's drop, as a share of the field across and down, in pixels.
+  const widths = new Map();
+  function placed(d) {
+    let textWidth = widths.get(d.word);
+    if (textWidth === undefined) {
+      textWidth = measureText(d.word);
+      if (widths.size > 400) widths.clear();
+      widths.set(d.word, textWidth);
+    }
+    const r = BASE_RADIUS * (d.dbl ? 2 : 1);
+    const half = Math.max(r * 1.1, (textWidth + PILL_PAD * 2) / 2) + 6;
+    return {
+      id: d.id,
+      word: d.word,
+      isDouble: d.dbl,
+      r,
+      textWidth,
+      x: width > half * 2 ? clamp(d.x * width, half, width - half) : width / 2,
+      y: play.top - r + d.p * playHeight(),
+    };
   }
 
   // What the game looked like after this update, for the replay.
@@ -1263,7 +1104,19 @@ export function initGame() {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     measurePlayArea();
-    if (replay.on) {
+    if (raceAdvance) {
+      // The host steps every field together, this one with the rest.
+      const wasOver = state.over;
+      raceAdvance(performance.now());
+      if (replay.on) updateReplay(dt);
+      else {
+        updateParticles(dt);
+        if (!wasOver) recordFrame();
+      }
+    } else if (remote) {
+      // A guest's field is played on the host: nothing steps here.
+      updateParticles(dt);
+    } else if (replay.on) {
       updateReplay(dt);
     } else if (state.running && !state.over) {
       update(dt);
@@ -1353,8 +1206,70 @@ export function initGame() {
 
   // Leaving the tab pauses, so nothing is lost while the reader is away.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") pauseAll();
+    if (document.visibilityState === "hidden" && !racing) pauseAll();
   });
+
+  /* ---- Network races ----
+     js/race.js runs the lobby and the wire. These are the game's side of it. */
+
+  function raceMode(role, hooks) {
+    racing = role;
+    raceHooks = hooks;
+    autoplay = false;
+    document.body.classList.add("racing", `race-${role}`);
+  }
+
+  // The host plays its own field like a solo game, but every field, this one
+  // included, is stepped together by `advance(now)`, so none runs ahead.
+  function beginHostRace({ seed, advance, hooks }) {
+    raceMode("host", hooks);
+    raceAdvance = advance;
+    restart(seed);
+  }
+
+  // A guest's field runs on the host. This page draws what it sends, and
+  // `handlers` carries the keys back. `resume` is a page that reloaded
+  // part way: its game has no run to submit under.
+  function attachRemote({ seed, handlers, hooks, resume = false }) {
+    raceMode("guest", hooks);
+    remote = handlers;
+    gameNumber += 1;
+    stopReplay();
+    rec = new Recording();
+    field.reset(seed, { autoplayed: false, botTimer: 0 });
+    particles.length = 0;
+    result = null;
+    $("pauseOverlay").classList.add("hidden");
+    $("gameOverOverlay").classList.add("hidden");
+    renderStats();
+    renderBuffer();
+    renderSeed();
+    if (resume) run = null;
+    else startRun();
+  }
+
+  // A splash where a guest's drop was popped or landed, from where it was.
+  function splashAt(across, fall, isMiss) {
+    const x = across * width;
+    splash(x, isMiss ? waterTop() : play.top - BASE_RADIUS + fall * playHeight(), isMiss);
+  }
+
+  // What the host says this guest's game is now.
+  function mirror(stats) {
+    Object.assign(state, stats);
+    renderStats();
+  }
+
+  // Back to a game of one's own.
+  function endRace() {
+    if (!racing) return;
+    racing = null;
+    remote = null;
+    raceAdvance = null;
+    raceHooks = null;
+    document.body.classList.remove("racing", "race-host", "race-guest");
+    newGame();
+  }
 
   loadWords();
   newGame();
@@ -1362,5 +1277,23 @@ export function initGame() {
 
   return {
     pause: pauseAll,
+    field,
+    beginHostRace,
+    attachRemote,
+    mirror,
+    splashAt,
+    remoteEnded,
+    endRace,
+    renderBuffer,
+    rejectKey,
+    racing: () => racing,
+    // The size of this player's field and how they type, which the host
+    // plays their game by.
+    geometry: () => ({
+      w: Math.round(width),
+      h: Math.round(playHeight()),
+      touch: useVK,
+      ignore: getSettings().ignore_wrong,
+    }),
   };
 }

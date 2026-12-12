@@ -85,6 +85,12 @@
         <p class="hud-line">Score: <span id="score">0</span></p>
     </div>
 
+    <!-- Network race: everyone's score, over the field. js/race.js fills it. -->
+    <div id="raceStrip" class="race-strip hidden" role="group" aria-label="Race standings">
+        <ol id="raceStripList"></ol>
+        <p id="raceLink" class="race-link hidden" role="status"></p>
+    </div>
+
     <div class="hud-right">
         <div class="hud-pause">
             <button id="pauseBtn" class="glass-btn pause-btn" type="button" aria-label="Pause" aria-keyshortcuts="Space">
@@ -101,6 +107,9 @@
             <div id="trayButtons" class="tray-buttons">
                 <button id="boardBtn" class="glass-btn" type="button" aria-haspopup="dialog" aria-label="Leaderboard">
                     <span data-icon="trophy"></span>
+                </button>
+                <button id="netBtn" class="glass-btn" type="button" aria-haspopup="dialog" aria-label="Network race">
+                    <span data-icon="users"></span>
                 </button>
                 <button id="settingsBtn" class="glass-btn" type="button" aria-haspopup="dialog" aria-label="Settings">
                     <span data-icon="settings"></span>
@@ -180,6 +189,11 @@
                 <div><dt>Words</dt><dd id="finalWords">0</dd></div>
                 <div><dt>Misses</dt><dd id="finalMisses">0</dd></div>
             </dl>
+            <!-- A network race: who is still playing, and finally who won. js/race.js. -->
+            <div id="raceResults" class="race-results hidden">
+                <p id="raceNote" class="race-note"></p>
+                <ol id="raceList" class="race-list"></ol>
+            </div>
             <p class="seed-line">
                 Seed <code class="seed-code"></code>
                 <button class="btn btn-quiet pill" type="button" data-copy-seed><span data-icon="copy"></span><span class="copy-label">Copy</span></button>
@@ -208,8 +222,14 @@
                 <button id="replayBtn" class="btn btn-quiet pill" type="button">
                     <span data-icon="replay"></span>Watch replay
                 </button>
+                <button id="raceAgainBtn" class="btn btn-primary pill hidden" type="button">
+                    <span data-icon="refresh"></span>Race again
+                </button>
                 <button id="resultBoardBtn" class="btn btn-quiet pill" type="button">
                     <span data-icon="trophy"></span>Leaderboard
+                </button>
+                <button id="raceLeaveBtn" class="btn btn-quiet pill hidden" type="button">
+                    <span data-icon="close"></span><span id="raceLeaveLabel">Leave race</span>
                 </button>
             </div>
             <form class="seed-form" autocomplete="off">
@@ -283,6 +303,60 @@
             <div id="boardBody" class="board-body" role="tabpanel"></div>
             <p id="boardNote" class="mode-note"></p>
             <p class="mode-note">Anyone who picks the same name shares its entry.</p>
+        </div>
+    </div>
+
+    <!-- Network race modal: host, join, and the lobby. js/race.js. -->
+    <div class="modal-backdrop hidden" id="netModal">
+        <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="netModalTitle">
+            <div class="modal-head">
+                <h2 id="netModalTitle">Network race</h2>
+                <button class="icon-btn small" type="button" data-close-modal="netModal" aria-label="Close">
+                    <span data-icon="close"></span>
+                </button>
+            </div>
+
+            <!-- Before hosting or joining. -->
+            <div id="netChoose" class="net-view">
+                <p class="mode-note">Race two to four players on the same words, each on their own device. Everyone plays their own field and sees the others' scores; the highest score wins.</p>
+                <button id="netHostBtn" class="btn btn-primary pill" type="button"><span data-icon="users"></span>Host a race</button>
+                <form id="netJoinForm" class="net-join" autocomplete="off">
+                    <label class="modal-section-label" for="netJoinInput">Or join one with its code</label>
+                    <div class="guess">
+                        <input id="netJoinInput" class="field code-field" type="text" placeholder="Code" maxlength="9"
+                            autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+                        <button id="netJoinBtn" class="btn btn-primary" type="submit">Join</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Hosting: the code, the link, the QR code, and who has joined. -->
+            <div id="netHost" class="net-view hidden">
+                <p class="mode-note">On the other devices, open this site and enter the code, scan it, or open the link.</p>
+                <p id="netCode" class="code-big" aria-label="Join code"></p>
+                <div id="netQr" class="qr"></div>
+                <p class="net-linkline"><a id="netLink" href="#" target="_blank" rel="noopener"></a></p>
+                <button id="netCopyBtn" class="btn btn-quiet pill" type="button"><span data-icon="copy"></span><span id="netCopyLabel">Copy link</span></button>
+                <p class="modal-section-label" id="netCount"></p>
+                <ul id="netPlayers" class="net-players"></ul>
+                <button id="netStartBtn" class="btn btn-primary pill" type="button"><span data-icon="play"></span><span id="netStartLabel">Start race</span></button>
+                <p id="netStartNote" class="mode-note"></p>
+                <div class="net-actions">
+                    <button id="netNewCodeBtn" class="btn btn-quiet pill" type="button"><span data-icon="refresh"></span>New code</button>
+                    <button id="netStopBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span><span id="netStopLabel">Stop hosting</span></button>
+                </div>
+            </div>
+
+            <!-- Joined: waiting for the host. -->
+            <div id="netGuest" class="net-view hidden">
+                <p id="netGuestLabel" class="net-guest-label"></p>
+                <p class="modal-section-label" id="netGuestCount"></p>
+                <ul id="netGuestPlayers" class="net-players"></ul>
+                <button id="netGuestLeaveBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span>Leave</button>
+            </div>
+
+            <p id="netStatus" class="net-status" role="status" aria-live="polite"></p>
+            <p class="mode-note">Works best with everyone on the same wifi, or on a hotspot from the host's phone. The devices talk to each other directly; a free public service only introduces them. If they cannot reach each other, a relay run by Cloudflare carries the encrypted traffic, and sees the devices' addresses. There is no pausing in a race.</p>
         </div>
     </div>
 

@@ -4,8 +4,9 @@ import { initUpdateBar } from "./update-bar.js";
 import { initGame } from "./game.js";
 import { initLeaderboard, openLeaderboard } from "./leaderboard.js";
 import { initSettings, openSettings } from "./settings.js";
+import { initRace, openFromLocation } from "./race.js";
 
-/* Theme modal, per uwuapps-theme.md section 6. */
+/* Theme modal, per docs/uwuapps-theme.md section 6. */
 
 function buildThemeModal() {
   const grid = document.getElementById("swatchGrid");
@@ -69,7 +70,7 @@ function updateThemeButtonIcon() {
   hydrateIcons(document.getElementById("themeBtn"));
 }
 
-/* The menu tray: leaderboard, settings and theme, which slides off the right
+/* The menu tray: leaderboard, network race, settings and theme, which slides off the right
    edge and leaves an arrow tab to bring it back. Open until somebody closes
    it; the choice is a per-browser convenience, so storage failing only
    means it opens again next time. */
@@ -140,8 +141,11 @@ function boot() {
   initLeaderboard();
   initSettings();
   const game = initGame();
+  initRace({ game });
   wireModals(game);
   initUpdateBar();
+  // A join link, /join?id=CODE, opens the network panel with the code in.
+  openFromLocation();
 }
 
 boot();

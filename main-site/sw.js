@@ -6,10 +6,14 @@
 //
 // What happens to each request:
 //
-//   navigation              the shell this worker owns, network if absent
-//   /api/                   not intercepted: runs and the leaderboard need the network
+//   navigation              the shell this worker owns, network if absent;
+//                           /join is the game page too (a network race link)
+//   /api/                   not intercepted: runs, the leaderboard and the
+//                           relay's credentials (/api/turn) need the network
 //   same origin assets      cache first
-//   other cross origin      not intercepted (analytics, ads)
+//   other cross origin      not intercepted (analytics, ads, and PeerJS from
+//                           cdnjs, which pairing loads when somebody hosts or
+//                           joins and which is never cached)
 //   anything but GET        not intercepted
 //
 // Rules that are easy to break here:
@@ -29,8 +33,9 @@
 //
 // 4. Nothing under /api/ is ever cached. A cached leaderboard is a wrong
 //    answer, not a stale one, and a cached run would be somebody else's.
+//    /api/turn hands out relay credentials, which are a spending token.
 
-const VERSION = "wordrain-v17";
+const VERSION = "wordrain-v18";
 
 const SHELL = `wordrain-shell-${VERSION}`;
 
@@ -54,10 +59,14 @@ const PRECACHE = [
   "/js/game.js",
   "/js/icons.js",
   "/js/leaderboard.js",
+  "/js/net.js",
+  "/js/qr.js",
+  "/js/race.js",
   "/js/replay.js",
   "/js/rules.js",
   "/js/seed.js",
   "/js/settings.js",
+  "/js/sim.js",
   "/js/theme.js",
   "/js/ui.js",
   "/js/update-bar.js",
@@ -148,7 +157,9 @@ self.addEventListener("fetch", (event) => {
 async function navigation(request, url) {
   const shell = await caches.open(SHELL);
 
-  const own = await shell.match(url.pathname);
+  // A join link, /join?id=CODE, is the game page, which reads the code.
+  const page = url.pathname === "/join" ? "/" : url.pathname;
+  const own = await shell.match(page);
   if (own) return own;
 
   try {
