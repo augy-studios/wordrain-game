@@ -41,6 +41,10 @@
 // guest can lay the keys still in flight over the typing box the host last
 // reported. See cleanState for its shape.
 //
+// Online matches survive a reload (js/resume.js): the tab remembers the match
+// for 15 minutes, and after a reload the host hosts the same code again and a
+// guest joins it again, both as an ordinary party. See "online matches" below.
+//
 // Leaderboard: every player's game can go on it as a solo one does. Each
 // calls /api/run/start when the race starts, the host's field is the same
 // js/sim.js the solo game plays, and its log is the format checkResult in
@@ -66,6 +70,7 @@ import {
 import { qrToSvg } from "./qr.js";
 import { clientKey } from "./api.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
+import { clearMatch, loadMatch, saveMatch } from "./resume.js";
 import { closeModal, hydrateIcons, openModal } from "./ui.js";
 import { chatEnabled, cleanChat } from "./chat-core.js";
 import { makeChatHost } from "./chat-host.js";
@@ -146,6 +151,18 @@ const session = {
     }
   },
 };
+
+// The online match this tab is in, for a reload. Cleared by every way of
+// leaving: Stop hosting, Leave, being removed, the host ending the race.
+const tabStore = () => {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+};
+const rememberMatch = (m) => tabStore() && saveMatch(tabStore(), m);
+const forgetMatch = () => tabStore() && clearMatch(tabStore());
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const int = (v, lo, hi, fallback = lo) => (Number.isInteger(v) && v >= lo && v <= hi ? v : fallback);
@@ -372,6 +389,9 @@ function resetPanelForSolo() {
 let host = null;
 let H = null; // the host's race
 let retriedTaken = false;
+let matchHost = false; // hosting under a code the server handed out
+let reopened = false; // this party is an online match reopened after a reload
+let reopening = null; // { since }: still waiting for the old page's code to free up
 let stopTicker = null;
 let lastLobbySend = 0;
 let lastSilenceCheck = 0;
@@ -432,6 +452,7 @@ function startHosting(matchCode = null) {
   if (host) return;
   cancelSearch();
   role = "host";
+  matchHost = matchCode !== null;
   if (!H) chatHost = makeChatHost();
   H ??= freshRace();
   // An online match hosts under the code the server handed out; the player's
@@ -446,6 +467,11 @@ function startHosting(matchCode = null) {
   host = mine;
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
+    if (detail.taken && reopening) {
+      // The page before the reload may still hold the code at the broker.
+      retryReopen();
+      return;
+    }
     if (detail.taken && online) {
       matchFailed("That match's code is already in use.");
       return;
@@ -457,6 +483,7 @@ function startHosting(matchCode = null) {
       return;
     }
     if (detail.status === "waiting") retriedTaken = false;
+    if (reopening && detail.status !== "connecting") reopening = null;
     renderStatus(detail);
   });
   mine.addEventListener("join", ({ detail }) => guestJoined(detail.id, detail.metadata));
@@ -479,6 +506,10 @@ function stopHosting({ tellGuests = true } = {}) {
   if (old) setTimeout(() => old.close(), tellGuests ? 250 : 0);
   H = null;
   role = null;
+  matchHost = false;
+  reopening = null;
+  reopened = false;
+  forgetMatch();
   clearChat();
   endOnline();
   releaseWakeLock();
@@ -492,7 +523,8 @@ function stopHosting({ tellGuests = true } = {}) {
 function restartWithFreshCode() {
   // A new code retires the old one, and the guests on it go: the lobby
   // starts again with the host alone. Not while a race is on.
-  if (H?.phase === "race" || online) return;
+  // An online match's code is the match's: the players have it.
+  if (H?.phase === "race" || online || matchHost) return;
   if (H) H.seats = H.seats.slice(0, 1);
   const old = host;
   host = null;
@@ -516,6 +548,8 @@ function renderHostLobby() {
   const players = standings(0).map((p) => ({ ...p, here: p.here }));
   listPlayers($("netPlayers"), players, { kick: true });
   updateChat();
+  $("netResumeNote").textContent = `Reopened your online match: players can rejoin with code ${code}.`;
+  $("netResumeNote").classList.toggle("hidden", !reopened);
   const here = H.seats.filter((s) => s.here).length;
   $("netCount").textContent = `${H.seats.length} of ${MAX_PLAYERS} players`;
   const racing = H.phase === "race";
@@ -895,6 +929,9 @@ export async function join(input, { forceRelay = false } = {}) {
   cancelSearch();
   if (role === "host") stopHosting();
   if (role !== "guest" || code !== c) rejoins = 0;
+  // Joining some other code: the remembered match is not this tab's any more.
+  const remembered = tabStore() && loadMatch(tabStore());
+  if (remembered && remembered.code !== c) forgetMatch();
   role = "guest";
   code = c;
   showNetView("netGuest");
@@ -979,6 +1016,13 @@ function onGuestStatus(g, detail) {
       return;
     }
     renderStatus(detail);
+    if (online.resumed) {
+      // A reopened match is an ordinary party: the normal error, and no
+      // "match not started" box, nor a way back into matchmaking.
+      forgetMatch();
+      endOnline();
+      return;
+    }
     matchFailed();
     return;
   }
@@ -988,6 +1032,8 @@ function onGuestStatus(g, detail) {
   if (detail.status === "connected") {
     rejoins = 0;
     if (online) online.started = true;
+    // Back in a reopened match: from here on, an ordinary guest.
+    if (online?.resumed) endOnline();
     prefetch = null;
     lastHeard = performance.now();
     if (mine) mine.offset = null;
@@ -1020,6 +1066,7 @@ function leaveGuest(notice = "") {
   role = null;
   mine = null;
   guestPlayers = [];
+  forgetMatch();
   clearChat();
   endOnline();
   timers.forEach(clearInterval);
@@ -1474,6 +1521,7 @@ function onMatched(detail) {
     started: false,
     failed: false,
   };
+  rememberMatch({ role: detail.role, code: detail.code, size: detail.size, players: detail.players, settings: detail.settings });
   if (detail.role === "host") {
     startHosting(detail.code);
     online.timer = setInterval(checkAutoStart, 500);
@@ -1496,6 +1544,7 @@ function matchFailed(message = "") {
   clearInterval(online.timer);
   online.timer = null;
   online.failed = true;
+  forgetMatch();
   if (online.role === "host") {
     host?.close();
     host = null;
@@ -1505,6 +1554,64 @@ function matchFailed(message = "") {
   if (message) setStatus(message, true);
   renderMatchInfo("netHost");
   $("netMatch").classList.remove("hidden");
+}
+
+/* ---- reopening an online match after a reload ---- */
+
+// This tab was in an online match when it reloaded (js/resume.js). It is not
+// searched for again: the host hosts the same code and the guests join it,
+// as for any party. The host starts the race by hand; there is no timer.
+const REOPEN_FOR_MS = JOIN_GIVE_UP_MS;
+
+function resumeOnlineMatch() {
+  if (role || !tabStore()) return;
+  const m = loadMatch(tabStore());
+  if (!m) return;
+  game.pause();
+  if (m.role === "host") {
+    reopened = true;
+    reopening = { since: performance.now() };
+    startHosting(m.code);
+    setStatus("Reopening your online match.");
+  } else {
+    // The host may be reloading too: the match flow's own retry covers it.
+    online = {
+      role: "guest",
+      size: m.size,
+      players: m.players,
+      settings: m.settings,
+      since: performance.now(),
+      timer: null,
+      retry: null,
+      started: false,
+      failed: false,
+      resumed: true,
+    };
+    join(m.code);
+  }
+  openNet();
+}
+
+// The code is still held by the page that was reloaded, or the broker has not
+// let go of it: the same code again in a couple of seconds, for 20 seconds.
+function retryReopen() {
+  const waited = performance.now() - reopening.since;
+  const old = host;
+  host = null;
+  stopTicker?.();
+  stopTicker = null;
+  old?.close();
+  if (waited >= REOPEN_FOR_MS) {
+    reopening = null;
+    renderStatus({ status: "error", message: "Could not reopen your online match. Its code is still in use." });
+    forgetMatch();
+    reopened = false;
+    return;
+  }
+  setStatus("Reopening your online match.");
+  setTimeout(() => {
+    if (role === "host" && !host && reopening) startHosting(code);
+  }, JOIN_RETRY_MS);
 }
 
 /* ---- the panel ---- */
@@ -1525,7 +1632,7 @@ function leave() {
     leave.armed = false;
     $("netStopLabel").textContent = "Stop hosting";
     $("raceLeaveLabel").textContent = "Leave race";
-    if (!online) store.remove(HOST_CODE_KEY);
+    if (!matchHost) store.remove(HOST_CODE_KEY);
     stopHosting();
   } else if (role === "guest") {
     leaveGuest();
@@ -1631,6 +1738,8 @@ export function initRace({ game: g }) {
 
   const remembered = readStored(LAST_CODE_KEY);
   if (remembered) $("netJoinInput").value = remembered;
+
+  resumeOnlineMatch();
 }
 
 export const inRace = () => role !== null;

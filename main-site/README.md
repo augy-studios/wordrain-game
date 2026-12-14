@@ -222,6 +222,12 @@ match is full, or after 30 seconds with two or more; alone, it offers
 "Search again". Pairing, the relay fallback and leaderboard submission are the
 ordinary race paths, so online games are ranked like any race.
 
+If a player reloads the page during an online match, it reopens as an ordinary
+party (`js/resume.js`, kept in that tab's sessionStorage for 15 minutes): the
+host hosts the same code again and shows "Reopened your online match", the
+guests rejoin it, and the host starts the race by hand. Nobody is searched for
+again. Leaving, being removed or the host stopping forgets the match.
+
 Skill is worked out on the server, once per search, from the browser's own
 submitted games: `wordrain_match_skill` (`migrations/003_wordrain_match_skill.sql`)
 takes the best score among runs started with that client key and returns its
