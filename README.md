@@ -113,6 +113,7 @@ links become `[link]`. Every line is drawn as text, never as markup.
   are told, lose their seat (in a race their field ends, as when a guest
   leaves) and are refused by connection and by their stored player id for the
   rest of that hosting session.
+- Kicks also use a hidden random per-browser id (`js/player-id.js`), so a reload does not get round them. The id is not the leaderboard key and never leaves the game connection: it goes only to the host in the guest's hello.
 - Typing in the chat box never reaches the game, and closing chat gives focus
   back to the game's typing box.
 

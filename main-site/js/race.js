@@ -73,7 +73,7 @@ import { MatchSearch, formatWait } from "./matchmaking.js";
 import { clearMatch, loadMatch, saveMatch } from "./resume.js";
 import { closeModal, hydrateIcons, openModal } from "./ui.js";
 import { chatEnabled, cleanChat } from "./chat-core.js";
-import { makeChatHost } from "./chat-host.js";
+import { makeChatHost, saveBannedPids, restoreBannedPids, clearBannedPids } from "./chat-host.js";
 import { clearChat, initChat, kickButton, notice as chatNotice, receive as chatReceive, setSession as chatSession } from "./chat.js";
 
 const MAX_PLAYERS = 4;
@@ -146,6 +146,31 @@ const session = {
   remove() {
     try {
       sessionStorage.removeItem(RELAY_KEY);
+    } catch {
+      // Nothing to forget.
+    }
+  },
+};
+
+// sessionStorage adapter for the host's banned player ids (js/chat-host.js).
+const pidStore = {
+  get(key) {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      sessionStorage.setItem(key, value);
+    } catch {
+      // Not remembered: a reload then forgets the removals.
+    }
+  },
+  remove(key) {
+    try {
+      sessionStorage.removeItem(key);
     } catch {
       // Nothing to forget.
     }
@@ -465,6 +490,12 @@ function startHosting(matchCode = null) {
 
   const mine = new Host({ maxGuests: MAX_PLAYERS - 1 });
   host = mine;
+  // Refused at hello, before a seat: by peer id, stable id or hidden player id.
+  mine.screen = (peer, pid, metadata) => Boolean(H) && chatHost.isBanned(peer, cleanSid(metadata?.sid), pid);
+  // The same code reopened after a reload keeps its bans; any other code starts clean.
+  restoreBannedPids(pidStore, code, chatHost);
+  if (chatHost.pids().length) saveBannedPids(pidStore, code, chatHost);
+  else clearBannedPids(pidStore);
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
     if (detail.taken && reopening) {
@@ -510,6 +541,7 @@ function stopHosting({ tellGuests = true } = {}) {
   reopening = null;
   reopened = false;
   forgetMatch();
+  clearBannedPids(pidStore);
   clearChat();
   endOnline();
   releaseWakeLock();
@@ -562,11 +594,13 @@ function renderHostLobby() {
       : "";
 }
 
+const cleanSid = (sid) => (typeof sid === "string" && /^[A-Za-z0-9]{8,32}$/.test(sid) ? sid : "");
+
 function guestJoined(peer, metadata) {
   if (!H) return;
-  const sid = typeof metadata?.sid === "string" && /^[A-Za-z0-9]{8,32}$/.test(metadata.sid) ? metadata.sid : "";
+  const sid = cleanSid(metadata?.sid);
   const name = cleanName(metadata?.name);
-  if (chatHost.isBanned(peer, sid)) {
+  if (chatHost.isBanned(peer, sid, host.playerIdOf(peer))) {
     host.send({ type: "kicked" }, peer);
     const link = host.links.get(peer);
     setTimeout(() => link && host?.drop(link), 300);
@@ -575,11 +609,13 @@ function guestJoined(peer, metadata) {
   let seat = sid ? H.seats.find((s, i) => i > 0 && s.sid === sid) : null;
   if (seat) {
     seat.peer = peer;
+    seat.hid = host.playerIdOf(peer) || seat.hid;
     seat.here = true;
     seat.heard = performance.now();
   } else if (sid && H.phase !== "race" && H.seats.length < MAX_PLAYERS) {
     seat = {
       sid,
+      hid: host.playerIdOf(peer),
       uid: newUid(),
       name: name || `Player ${H.seats.length + 1}`,
       peer,
@@ -1401,7 +1437,8 @@ function kickGuest(uid) {
   const seat = H.seats.find((s, i) => i > 0 && s.uid === uid);
   if (!seat) return;
   const peer = seat.peer;
-  chatHost.ban(peer, seat.sid);
+  chatHost.ban(peer, seat.sid, seat.hid);
+  saveBannedPids(pidStore, code, chatHost);
   chatHost.forget(seat.uid);
   if (peer) host.send({ type: "kicked" }, peer);
   const name = seat.name;
