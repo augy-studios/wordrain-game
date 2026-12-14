@@ -926,6 +926,9 @@ body.replaying .hud-pause { visibility: hidden; }
   text-align: center;
 }
 .net-view .mode-note { max-width: 30em; }
+.net-find { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.net-find .modal-section-label { text-align: left; }
+.net-match-title { font-size: 1.2rem; color: var(--brand-ink); }
 .net-join { width: 100%; display: flex; flex-direction: column; gap: 6px; }
 .net-join .modal-section-label { text-align: left; }
 .code-field { letter-spacing: 0.06em; text-transform: uppercase; }

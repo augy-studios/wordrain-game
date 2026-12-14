@@ -63,6 +63,33 @@ stay STUN only: they work on the same wifi or over a hotspot, and often
 between home connections, but not across every kind of network. Everything
 else is unaffected.
 
+## Online matches
+
+**Find a match** in the network race panel pairs strangers. The player picks a
+size (2 to 4) and searches; `js/matchmaking.js` polls `POST /api/match` about
+every two seconds, and only players who chose the same size are matched. Skill
+comes first: the window is +/-0.1 of a 0 to 1 percentile and widens until,
+after 30 seconds, anyone matches. The longest-waiting player hosts, under the
+code the server hands out (their own saved host code is untouched), and their
+options apply and are shown to the others. Guests join that code, retrying
+`peer-unavailable` for up to 20 seconds. The host starts the race when the
+match is full, or after 30 seconds with two or more; alone, it offers
+"Search again". Pairing, the relay fallback and leaderboard submission are the
+ordinary race paths, so online games are ranked like any race.
+
+Skill is worked out on the server, once per search, from the browser's own
+submitted games: `wordrain_match_skill` (`migrations/003_wordrain_match_skill.sql`)
+takes the best score among runs started with that client key and returns its
+percentile among every name's best score. No submitted game means unrated,
+treated as 0.5; so does the function not being applied yet.
+
+Migrations, in order: `migrations/002_uwugames_matchmaking.sql` (the queue,
+shared by every uwugames app, safe to run again) and
+`migrations/003_wordrain_match_skill.sql`.
+
+Manual step in Vercel: add a Firewall rule for `/api/match`, keyed by IP, 120
+requests per 60 seconds, action Deny.
+
 ## The relay: cost and emergency stop
 
 Cloudflare bills relayed data sent to clients: the first 1,000 GB a month is
@@ -92,6 +119,7 @@ node scripts/check-sw.mjs
 node scripts/check-precache.mjs
 node scripts/check-theme.mjs
 node scripts/check-turn.mjs        # no TURN URL or credential in the site
+node scripts/test-match.mjs        # /api/match input checks, stubbed queue
 node scripts/test-race.mjs         # fields run headless, as the host runs them, make games the API accepts
 ```
 

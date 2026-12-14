@@ -316,9 +316,29 @@
                 </button>
             </div>
 
+            <!-- An online match found: who is in it, and the host's options. -->
+            <div id="netMatch" class="net-view net-match hidden">
+                <p class="modal-section-label">Online match</p>
+                <p id="netMatchTitle" class="net-match-title">Match found</p>
+                <ul id="netMatchPlayers" class="net-players"></ul>
+                <p id="netMatchOptions" class="mode-note"></p>
+                <button id="netAgainBtn" class="btn btn-primary pill hidden" type="button"><span data-icon="refresh"></span>Search again</button>
+            </div>
+
             <!-- Before hosting or joining. -->
             <div id="netChoose" class="net-view">
                 <p class="mode-note">Race two to four players on the same words, each on their own device. Everyone plays their own field and sees the others' scores; the highest score wins.</p>
+                <form id="netFindForm" class="net-find" autocomplete="off">
+                    <label class="modal-section-label" for="netSizeSelect">Or play strangers online</label>
+                    <div class="guess">
+                        <select id="netSizeSelect" class="field" aria-label="Players in the match">
+                            <option value="2">2 players</option>
+                            <option value="3">3 players</option>
+                            <option value="4" selected>4 players</option>
+                        </select>
+                        <button id="netFindBtn" class="btn btn-primary" type="submit">Find a match</button>
+                    </div>
+                </form>
                 <button id="netHostBtn" class="btn btn-primary pill" type="button"><span data-icon="users"></span>Host a race</button>
                 <form id="netJoinForm" class="net-join" autocomplete="off">
                     <label class="modal-section-label" for="netJoinInput">Or join one with its code</label>
@@ -328,6 +348,13 @@
                         <button id="netJoinBtn" class="btn btn-primary" type="submit">Join</button>
                     </div>
                 </form>
+            </div>
+
+            <!-- Searching for an online match. -->
+            <div id="netSearch" class="net-view hidden">
+                <p id="netSearchText" class="net-guest-label">Searching for players…</p>
+                <p id="netSearchCount" class="mode-note"></p>
+                <button id="netSearchCancelBtn" class="btn btn-quiet pill" type="button"><span data-icon="close"></span>Cancel</button>
             </div>
 
             <!-- Hosting: the code, the link, the QR code, and who has joined. -->

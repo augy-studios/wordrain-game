@@ -57,6 +57,8 @@ import {
   normaliseCode,
 } from "./net.js";
 import { qrToSvg } from "./qr.js";
+import { clientKey } from "./api.js";
+import { MatchSearch, formatWait } from "./matchmaking.js";
 import { closeModal, hydrateIcons, openModal } from "./ui.js";
 
 const MAX_PLAYERS = 4;
@@ -239,8 +241,9 @@ function releaseWakeLock() {
 
 // Which of the panel's three faces shows.
 function showNetView(name) {
-  for (const id of ["netChoose", "netHost", "netGuest"]) $(id).classList.toggle("hidden", id !== name);
-  $("netBtn").classList.toggle("live", name !== "netChoose");
+  for (const id of ["netChoose", "netSearch", "netHost", "netGuest"]) $(id).classList.toggle("hidden", id !== name);
+  $("netBtn").classList.toggle("live", name !== "netChoose" && name !== "netSearch");
+  renderMatchInfo(name);
 }
 
 function listPlayers(listEl, players) {
@@ -401,12 +404,15 @@ function standings(youIndex) {
   });
 }
 
-function startHosting() {
+function startHosting(matchCode = null) {
   if (host) return;
+  cancelSearch();
   role = "host";
   H ??= freshRace();
-  code = readStored(HOST_CODE_KEY) ?? generateCode();
-  store.set(HOST_CODE_KEY, code);
+  // An online match hosts under the code the server handed out; the player's
+  // own stored host code is left alone.
+  code = matchCode ?? readStored(HOST_CODE_KEY) ?? generateCode();
+  if (!matchCode) store.set(HOST_CODE_KEY, code);
   showHostCode();
   showNetView("netHost");
   renderHostLobby();
@@ -415,6 +421,10 @@ function startHosting() {
   host = mine;
   mine.addEventListener("status", ({ detail }) => {
     if (host !== mine) return;
+    if (detail.taken && online) {
+      matchFailed("That match's code is already in use.");
+      return;
+    }
     if (detail.taken && !retriedTaken) {
       // Another tab holds it, or the broker has not let go of it yet.
       retriedTaken = true;
@@ -444,6 +454,7 @@ function stopHosting({ tellGuests = true } = {}) {
   if (old) setTimeout(() => old.close(), tellGuests ? 250 : 0);
   H = null;
   role = null;
+  endOnline();
   releaseWakeLock();
   game?.endRace();
   resetPanelForSolo();
@@ -455,7 +466,7 @@ function stopHosting({ tellGuests = true } = {}) {
 function restartWithFreshCode() {
   // A new code retires the old one, and the guests on it go: the lobby
   // starts again with the host alone. Not while a race is on.
-  if (H?.phase === "race") return;
+  if (H?.phase === "race" || online) return;
   if (H) H.seats = H.seats.slice(0, 1);
   const old = host;
   host = null;
@@ -524,6 +535,7 @@ function guestJoined(peer, metadata) {
   }
   renderHostLobby();
   sendState(seat);
+  checkAutoStart();
 }
 
 function guestGone(peer) {
@@ -663,6 +675,11 @@ function startRace() {
   if (!H || H.phase === "race") return;
   H.seats = H.seats.filter((s, i) => i === 0 || (s.here && !s.left));
   if (H.seats.length < 2) return;
+  if (online) {
+    clearInterval(online.timer);
+    online.timer = null;
+    online.started = true;
+  }
   const seed = makeSeed();
   H.race += 1;
   H.seed = seed;
@@ -837,6 +854,7 @@ export async function join(input, { forceRelay = false } = {}) {
     field.focus();
     return;
   }
+  cancelSearch();
   if (role === "host") stopHosting();
   if (role !== "guest" || code !== c) rejoins = 0;
   role = "guest";
@@ -911,9 +929,26 @@ function onGuestStatus(g, detail) {
     return;
   }
 
+  // An online match: the host may not have registered with the broker yet.
+  if (online?.role === "guest" && !online.started && (detail.status === "error" || detail.status === "unreachable")) {
+    const waited = performance.now() - online.since;
+    if (detail.type === "peer-unavailable" && waited < JOIN_GIVE_UP_MS) {
+      setStatus("Connecting to the host.");
+      clearTimeout(online.retry);
+      online.retry = setTimeout(() => {
+        if (online && role === "guest" && guest === g) join(code);
+      }, JOIN_RETRY_MS);
+      return;
+    }
+    renderStatus(detail);
+    matchFailed();
+    return;
+  }
+
   renderStatus(detail);
   if (detail.status === "connected") {
     rejoins = 0;
+    if (online) online.started = true;
     prefetch = null;
     lastHeard = performance.now();
     if (mine) mine.offset = null;
@@ -945,6 +980,7 @@ function leaveGuest(notice = "") {
   guest = null;
   role = null;
   mine = null;
+  endOnline();
   timers.forEach(clearInterval);
   timers = [];
   store.remove(LAST_CODE_KEY);
@@ -1206,6 +1242,145 @@ function sendView(force = false) {
   guest.send({ type: "view", ...view });
 }
 
+/* ---- online matches ---- */
+
+// "Find a match": js/matchmaking.js pairs strangers who picked the same size,
+// then the longest waiting one hosts under the code the server hands out and
+// the rest join it, through the same pairing as any code.
+const MATCH_HOST_WAIT_MS = 30000; // host: start at full size, or with two or more after this
+const JOIN_RETRY_MS = 2000;
+const JOIN_GIVE_UP_MS = 20000;
+const MATCH_SETTINGS = { mode: "Word race" };
+
+let search = null;
+let online = null; // { role, size, players, settings, since, timer, retry, started, failed }
+
+function cancelSearch(backToChoose = false) {
+  if (!search) return;
+  search.cancel();
+  search = null;
+  if (backToChoose && $("netSearch").classList.contains("hidden") === false) showNetView("netChoose");
+}
+
+function endOnline() {
+  if (!online) return;
+  clearInterval(online.timer);
+  clearTimeout(online.retry);
+  online = null;
+  renderMatchInfo("netChoose");
+}
+
+function renderMatchInfo(view) {
+  const box = $("netMatch");
+  if (!online || view === "netChoose" || view === "netSearch") {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  $("netMatchTitle").textContent = online.failed ? "Match not started" : "Match found";
+  listPlayers(
+    $("netMatchPlayers"),
+    online.players.map((p) => ({ name: p.name || "Player", host: p.host, here: true, you: false }))
+  );
+  const opts = Object.entries(online.settings).map(([k, v]) => `${k}: ${v}`);
+  $("netMatchOptions").textContent = opts.length ? `Host's options: ${opts.join(", ")}` : "";
+  $("netAgainBtn").classList.toggle("hidden", !online.failed);
+}
+
+function findMatch() {
+  if (role) return;
+  cancelSearch();
+  const size = int(Number($("netSizeSelect").value), 2, MAX_PLAYERS, MAX_PLAYERS);
+  const s = new MatchSearch({
+    clientKey: clientKey(),
+    size,
+    code: generateCode(),
+    name: cleanName(getSettings().name),
+    settings: MATCH_SETTINGS,
+  });
+  search = s;
+  s.addEventListener("status", ({ detail }) => {
+    if (search !== s) return;
+    $("netSearchText").textContent = `Searching for players… ${formatWait(detail.waitedMs)}`;
+    $("netSearchCount").textContent =
+      detail.searching > 0 ? `${detail.searching} other${detail.searching === 1 ? " is" : "s are"} searching.` : "No one else yet.";
+  });
+  s.addEventListener("matched", ({ detail }) => {
+    if (search !== s) return;
+    search = null;
+    onMatched(detail);
+  });
+  s.addEventListener("error", ({ detail }) => {
+    if (search !== s) return;
+    search = null;
+    showNetView("netChoose");
+    setStatus(detail.message, true);
+  });
+  $("netSearchText").textContent = "Searching for players… 0:00";
+  $("netSearchCount").textContent = "";
+  setStatus("");
+  showNetView("netSearch");
+  s.start();
+}
+
+function searchAgain() {
+  const was = online?.role === "host" ? "host" : "guest";
+  if (was === "host") stopHosting();
+  else leaveGuest();
+  showNetView("netChoose");
+  findMatch();
+}
+
+function onMatched(detail) {
+  if (!isValidCode(detail.code)) {
+    showNetView("netChoose");
+    setStatus("The match could not start. Try again.", true);
+    return;
+  }
+  online = {
+    role: detail.role,
+    size: detail.size,
+    players: detail.players,
+    settings: detail.settings,
+    since: performance.now(),
+    timer: null,
+    retry: null,
+    started: false,
+    failed: false,
+  };
+  if (detail.role === "host") {
+    startHosting(detail.code);
+    online.timer = setInterval(checkAutoStart, 500);
+  } else {
+    join(detail.code);
+  }
+}
+
+// Host: go at full size, or after 30 s with at least two; alone then, give up.
+function checkAutoStart() {
+  if (!online || online.role !== "host" || online.started || !H || H.phase !== "lobby") return;
+  const here = H.seats.filter((s) => s.here && !s.left).length;
+  const waited = performance.now() - online.since;
+  if (here >= online.size || (waited >= MATCH_HOST_WAIT_MS && here >= 2)) startRace();
+  else if (waited >= MATCH_HOST_WAIT_MS) matchFailed("Nobody joined the match.");
+}
+
+function matchFailed(message = "") {
+  if (!online) return;
+  clearInterval(online.timer);
+  online.timer = null;
+  online.failed = true;
+  if (online.role === "host") {
+    host?.close();
+    host = null;
+    stopTicker?.();
+    stopTicker = null;
+  }
+  if (message) setStatus(message, true);
+  renderMatchInfo("netHost");
+  $("netMatch").classList.remove("hidden");
+}
+
 /* ---- the panel ---- */
 
 function leave() {
@@ -1224,7 +1399,7 @@ function leave() {
     leave.armed = false;
     $("netStopLabel").textContent = "Stop hosting";
     $("raceLeaveLabel").textContent = "Leave race";
-    store.remove(HOST_CODE_KEY);
+    if (!online) store.remove(HOST_CODE_KEY);
     stopHosting();
   } else if (role === "guest") {
     leaveGuest();
@@ -1269,6 +1444,20 @@ export function initRace({ game: g }) {
     openNet();
   });
   $("netHostBtn").addEventListener("click", () => startHosting());
+  $("netFindForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    findMatch();
+  });
+  $("netSearchCancelBtn").addEventListener("click", () => {
+    cancelSearch();
+    showNetView("netChoose");
+    setStatus("");
+  });
+  $("netAgainBtn").addEventListener("click", searchAgain);
+  // Closing the panel ends a search that has not found anyone.
+  new MutationObserver(() => {
+    if ($("netModal").classList.contains("hidden")) cancelSearch(true);
+  }).observe($("netModal"), { attributes: true, attributeFilter: ["class"] });
   $("netJoinForm").addEventListener("submit", (e) => {
     e.preventDefault();
     join($("netJoinInput").value);
