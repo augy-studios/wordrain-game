@@ -24,6 +24,13 @@
 //                                            "text", the box as the device's
 //                                            keyboard left it. n counts them
 //   { type: "ping" }                         guest to host: the heartbeat
+//   { type: "chat", text }                   guest to host: a chat line, raw
+//   { type: "chat", from, name, text }       host to every guest, the sender
+//                                            included: the line as cleaned and
+//                                            rate limited by the host, under
+//                                            the name on the host's own list
+//   { type: "chatSlow" }                     host to one guest: too fast
+//   { type: "kicked" }                       host to one guest: removed
 //   { type: "result", race, ...game }        host to guest, when that guest's
 //                                            game ends: the numbers and the log
 //                                            the leaderboard replays
@@ -60,6 +67,9 @@ import { qrToSvg } from "./qr.js";
 import { clientKey } from "./api.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
 import { closeModal, hydrateIcons, openModal } from "./ui.js";
+import { chatEnabled, cleanChat } from "./chat-core.js";
+import { makeChatHost } from "./chat-host.js";
+import { clearChat, initChat, kickButton, notice as chatNotice, receive as chatReceive, setSession as chatSession } from "./chat.js";
 
 const MAX_PLAYERS = 4;
 const HOST_CODE_KEY = "wordrain.hostCode";
@@ -164,6 +174,13 @@ function stableId() {
   return id;
 }
 
+// Names a player to the others in chat and to the mute and Remove buttons.
+// Not the sid, which is what takes a seat back and must stay private.
+function newUid() {
+  const abc = "abcdefghijkmnpqrstuvwxyz23456789";
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => abc[b % abc.length]).join("");
+}
+
 const joinLink = (code) => `${location.origin}/join?id=${code}`;
 
 function readStored(key) {
@@ -246,7 +263,7 @@ function showNetView(name) {
   renderMatchInfo(name);
 }
 
-function listPlayers(listEl, players) {
+function listPlayers(listEl, players, { kick = false } = {}) {
   listEl.replaceChildren(
     ...players.map((p) => {
       const li = document.createElement("li");
@@ -260,6 +277,7 @@ function listPlayers(listEl, players) {
         small.textContent = ` (${notes.join(", ")})`;
         name.append(small);
       }
+      if (kick && p.uid && !p.you && !p.host && p.here) li.append(kickButton(p.uid, p.name));
       return li;
     })
   );
@@ -359,6 +377,10 @@ let lastLobbySend = 0;
 let lastSilenceCheck = 0;
 let dirty = false;
 
+// Chat's host side: the filter and rate limit every line passes, and who has
+// been removed from this session. A new one for every hosting session.
+let chatHost = makeChatHost();
+
 function freshRace() {
   return {
     phase: "lobby", // "lobby", "race" or "over"
@@ -367,6 +389,7 @@ function freshRace() {
     seats: [
       {
         sid: stableId(),
+        uid: newUid(),
         name: cleanName(getSettings().name, "Player 1"),
         peer: null,
         here: true,
@@ -391,6 +414,7 @@ function standings(youIndex) {
     const st = s.field?.state;
     return {
       seat: i,
+      uid: s.uid,
       name: s.name,
       score: st?.score ?? 0,
       level: st?.level ?? 1,
@@ -408,6 +432,7 @@ function startHosting(matchCode = null) {
   if (host) return;
   cancelSearch();
   role = "host";
+  if (!H) chatHost = makeChatHost();
   H ??= freshRace();
   // An online match hosts under the code the server handed out; the player's
   // own stored host code is left alone.
@@ -454,6 +479,7 @@ function stopHosting({ tellGuests = true } = {}) {
   if (old) setTimeout(() => old.close(), tellGuests ? 250 : 0);
   H = null;
   role = null;
+  clearChat();
   endOnline();
   releaseWakeLock();
   game?.endRace();
@@ -488,7 +514,8 @@ function showHostCode() {
 function renderHostLobby() {
   if (!H) return;
   const players = standings(0).map((p) => ({ ...p, here: p.here }));
-  listPlayers($("netPlayers"), players);
+  listPlayers($("netPlayers"), players, { kick: true });
+  updateChat();
   const here = H.seats.filter((s) => s.here).length;
   $("netCount").textContent = `${H.seats.length} of ${MAX_PLAYERS} players`;
   const racing = H.phase === "race";
@@ -505,6 +532,12 @@ function guestJoined(peer, metadata) {
   if (!H) return;
   const sid = typeof metadata?.sid === "string" && /^[A-Za-z0-9]{8,32}$/.test(metadata.sid) ? metadata.sid : "";
   const name = cleanName(metadata?.name);
+  if (chatHost.isBanned(peer, sid)) {
+    host.send({ type: "kicked" }, peer);
+    const link = host.links.get(peer);
+    setTimeout(() => link && host?.drop(link), 300);
+    return;
+  }
   let seat = sid ? H.seats.find((s, i) => i > 0 && s.sid === sid) : null;
   if (seat) {
     seat.peer = peer;
@@ -513,6 +546,7 @@ function guestJoined(peer, metadata) {
   } else if (sid && H.phase !== "race" && H.seats.length < MAX_PLAYERS) {
     seat = {
       sid,
+      uid: newUid(),
       name: name || `Player ${H.seats.length + 1}`,
       peer,
       here: true,
@@ -581,6 +615,9 @@ function hostMessage(message, from) {
       return;
     case "input":
       applyInput(seat, message);
+      return;
+    case "chat":
+      hostChat(seat, message.text);
       return;
     case "bye":
       guestLeft(seat);
@@ -794,7 +831,7 @@ function sendState(seat) {
     rej: seat.rej,
     pl: H.seats.map((s, k) => {
       const st = s.field?.state;
-      return [s.name, st?.score ?? 0, st?.level ?? 1, st?.misses ?? 0, H.phase !== "lobby" && isOut(s) ? 1 : 0, s.here ? 1 : 0, s.left ? 1 : 0];
+      return [s.name, st?.score ?? 0, st?.level ?? 1, st?.misses ?? 0, H.phase !== "lobby" && isOut(s) ? 1 : 0, s.here ? 1 : 0, s.left ? 1 : 0, s.uid];
     }),
   };
   if (f && H.phase !== "lobby") {
@@ -830,6 +867,7 @@ let mine = null; // the guest's view of the race, see enterRace
 let lastHeard = 0;
 let rejoins = 0;
 let timers = [];
+let guestPlayers = []; // the last roster the host sent, for chat
 
 // Joining follows docs/CFTURN-p2p-spec.md: a direct, STUN only attempt first,
 // and if that reports unreachable, one more attempt through the Cloudflare
@@ -946,6 +984,7 @@ function onGuestStatus(g, detail) {
   }
 
   renderStatus(detail);
+  updateChat();
   if (detail.status === "connected") {
     rejoins = 0;
     if (online) online.started = true;
@@ -980,6 +1019,8 @@ function leaveGuest(notice = "") {
   guest = null;
   role = null;
   mine = null;
+  guestPlayers = [];
+  clearChat();
   endOnline();
   timers.forEach(clearInterval);
   timers = [];
@@ -1018,6 +1059,7 @@ function cleanState(m) {
       out: p?.[4] === 1,
       here: p?.[5] === 1,
       left: p?.[6] === 1,
+      uid: typeof p?.[7] === "string" && /^[A-Za-z0-9]{4,12}$/.test(p[7]) ? p[7] : "",
       host: i === 0,
       you: i === you,
     })),
@@ -1105,6 +1147,22 @@ function onGuestMessage(message) {
     case "closed":
       leaveGuest("The host ended the race.");
       return;
+    case "kicked": {
+      const text = "The host removed you from the game.";
+      leaveGuest(text);
+      setStatus(text, true);
+      return;
+    }
+    case "chat": {
+      if (typeof message.text !== "string" || typeof message.from !== "string" || message.from.length > 12) return;
+      const text = cleanChat(message.text);
+      if (text === null) return;
+      chatReceive({ from: message.from, name: cleanName(message.name, "Player"), text, self: message.from === guestSelf() });
+      return;
+    }
+    case "chatSlow":
+      chatNotice("Slow down a little.");
+      return;
     default:
       return;
   }
@@ -1126,6 +1184,8 @@ function applyOp(typed, op) {
 function onSnapshot(snap) {
   if (mine && snap.race < mine.race) return;
   const players = snap.pl;
+  guestPlayers = players;
+  updateChat();
 
   if (snap.ph === "lobby" || !snap.me) {
     // Before the first race, or this player joined after one ended.
@@ -1240,6 +1300,72 @@ function sendView(force = false) {
   if (!force && key === sendView.last) return;
   sendView.last = key;
   guest.send({ type: "view", ...view });
+}
+
+/* ---- chat ---- */
+
+const guestSelf = () => guestPlayers.find((p) => p.you)?.uid ?? "";
+
+// Chat shows while this device is in a game with somebody else.
+function updateChat() {
+  // Only what chat shows, so a score changing does not redraw it.
+  const roster = (list) => list.map((p) => ({ uid: p.uid, name: p.name, you: p.you, host: p.host, here: p.here, left: p.left }));
+  if (role === "host" && H) {
+    chatSession({
+      active: H.seats.some((s, i) => i > 0 && s.here && !s.left),
+      players: roster(standings(0)),
+      canKick: true,
+    });
+  } else if (role === "guest") {
+    chatSession({ active: guest?.status === "connected" && guestPlayers.length > 1, players: roster(guestPlayers), canKick: false });
+  } else {
+    chatSession({ active: false });
+  }
+}
+
+// A line from this device. The guest's goes to the host, which sends it back
+// to everyone, this device included; the host's goes through the same filter
+// and limit as everybody's.
+function sendChat(text) {
+  if (!chatEnabled()) return;
+  if (role === "host" && H) hostChat(H.seats[0], text);
+  else if (role === "guest") guest?.send({ type: "chat", text });
+}
+
+// The host takes a raw line from a seat (a guest's, or its own), and relays it.
+// Relays even when the host has chat off for itself.
+function hostChat(seat, raw) {
+  if (!host || !H) return;
+  const r = chatHost.accept(seat.uid, raw);
+  if (!r.ok) {
+    if (r.reason === "slow") {
+      if (isHostSeat(seat)) chatNotice("Slow down a little.");
+      else if (seat.peer) host.send({ type: "chatSlow" }, seat.peer);
+    }
+    return;
+  }
+  host.send({ type: "chat", from: seat.uid, name: seat.name, text: r.text });
+  chatReceive({ from: seat.uid, name: seat.name, text: r.text, self: isHostSeat(seat) });
+}
+
+// Host only: remove a guest, and refuse them for the rest of this session.
+function kickGuest(uid) {
+  if (role !== "host" || !H || !host) return;
+  const seat = H.seats.find((s, i) => i > 0 && s.uid === uid);
+  if (!seat) return;
+  const peer = seat.peer;
+  chatHost.ban(peer, seat.sid);
+  chatHost.forget(seat.uid);
+  if (peer) host.send({ type: "kicked" }, peer);
+  const name = seat.name;
+  // As a guest leaving: its seat goes in the lobby, its field ends in a race.
+  guestLeft(seat);
+  chatNotice(`${name} was removed`);
+  // A moment for `kicked` to leave before the link goes.
+  setTimeout(() => {
+    const link = peer && host?.links.get(peer);
+    if (link) host.drop(link);
+  }, 250);
 }
 
 /* ---- online matches ---- */
@@ -1438,6 +1564,7 @@ export function openFromLocation() {
 export function initRace({ game: g }) {
   game = g;
   hydrateIcons($("netModal"));
+  initChat({ onSend: sendChat, onKick: kickGuest });
 
   $("netBtn").addEventListener("click", () => {
     g.pause();

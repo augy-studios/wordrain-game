@@ -90,6 +90,29 @@ shared by every uwugames app, safe to run again) and
 Manual step in Vercel: add a Firewall rule for `/api/match`, keyed by IP, 120
 requests per 60 seconds, action Deny.
 
+## Live chat
+
+Network races have a chat: free text up to 140 characters plus one-tap
+reactions, in the lobby and during play (the speech bubble at the left edge).
+It is peer to peer only. A guest sends its line to the host, which cleans it,
+rate limits it (3 messages per 5 seconds per player) and sends it to everyone;
+nothing goes to or is kept on any server, and it is gone when the game ends.
+Text is run through the GFTV word filter (the lists of links.gftv.asia) and
+links become `[link]`. Every line is drawn as text, never as markup.
+
+- **Mute** a player in the chat panel: hidden on this device, for this session.
+- **Chat off** in Settings, or "Turn chat off" in the panel: no button, nothing
+  sent, incoming chat dropped. A host with chat off still passes the others' lines on.
+- **Remove**: the host can remove a guest (tap, then tap "Remove Bob?"). They
+  are told, lose their seat (in a race their field ends, as when a guest
+  leaves) and are refused by connection and by their stored player id for the
+  rest of that hosting session.
+- Typing in the chat box never reaches the game, and closing chat gives focus
+  back to the game's typing box.
+
+The rules are `js/chat-core.js` (the same file in every uwugames game), the host's
+checks `js/chat-host.js`, the panel `js/chat.js`; `scripts/test-chat.mjs` tests them.
+
 ## The relay: cost and emergency stop
 
 Cloudflare bills relayed data sent to clients: the first 1,000 GB a month is

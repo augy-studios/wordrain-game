@@ -506,13 +506,16 @@ export function initGame() {
 
   /* ---- Pause, restart, game over ---- */
 
+  // Focus in the chat panel is never the game's to take or drop.
+  const inChat = () => Boolean(document.activeElement?.closest?.("#chatPanel"));
+
   function setPaused(paused, { focus = true } = {}) {
     // Nothing pauses a race: the other fields would run on.
     if (state.over || state.running === !paused || (racing && paused)) return;
     state.running = !paused;
     $("pauseOverlay").classList.toggle("hidden", !paused);
     if (paused && focus) $("continueBtn").focus();
-    if (!paused) document.activeElement?.blur?.();
+    if (!paused && !inChat()) document.activeElement?.blur?.();
   }
 
   function togglePause() {
@@ -552,7 +555,7 @@ export function initGame() {
 
   function restart(seed) {
     newGame(seed);
-    document.activeElement?.blur?.();
+    if (!inChat()) document.activeElement?.blur?.();
   }
 
   /* ---- Seeds ---- */
@@ -641,7 +644,8 @@ export function initGame() {
     $("submitBtn").disabled = false;
 
     $("gameOverOverlay").classList.remove("hidden");
-    $("playAgainBtn").focus();
+    // Not out of the chat box: a player typing there keeps typing.
+    if (!inChat()) $("playAgainBtn").focus();
 
     raceHooks?.out(finished);
 

@@ -1030,3 +1030,137 @@ body.race-guest #replayBtn { display: none; }
 .race-list li.lead { border-color: var(--brand-ink); }
 .race-list small { color: var(--muted-strong); }
 .panel .race-note { font-size: 0.9rem; }
+
+/* ---- Live chat ----
+   Above the windows and the pause and game over panels, so it works in the
+   lobby, in play and from the results. The on-screen keyboard is hidden
+   while it is open, so no tap lands on a key behind it. */
+.chat-btn {
+  position: fixed;
+  z-index: 55;
+  left: var(--hud-edge-left);
+  top: calc(var(--hud-top) + 215px);
+}
+.chat-btn[hidden],
+.chat-panel[hidden],
+.chat-badge[hidden],
+.chat-players[hidden],
+.chat-count[hidden] { display: none !important; }
+.chat-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--brand-fill);
+  color: var(--on-brand, #fff);
+  font-size: 0.7rem;
+  line-height: 18px;
+  text-align: center;
+}
+.chat-panel {
+  position: fixed;
+  z-index: 56;
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(var(--kb-inset, 0px) + max(8px, env(safe-area-inset-bottom)));
+  height: min(46vh, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--glass-read);
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  color: var(--ink);
+  animation: chat-in 0.18s ease;
+}
+@keyframes chat-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .chat-panel { animation: none; } }
+@media (min-width: 700px) {
+  /* Docked beside the board, clear of the typing box in the middle. */
+  .chat-panel {
+    left: auto;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom));
+    width: 320px;
+    height: min(440px, 70vh);
+  }
+}
+body.chat-open .vkeyboard { visibility: hidden; }
+@media (max-width: 699px) { body.chat-open .typing-dock { visibility: hidden; } }
+
+.chat-head { display: flex; align-items: center; gap: 8px; }
+.chat-head h2 { font-size: 1.1rem; color: var(--brand-ink); margin-right: auto; }
+.chat-link {
+  background: none;
+  border: none;
+  padding: 4px;
+  color: var(--muted-strong);
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.chat-players {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+.chat-players li { display: flex; align-items: center; gap: 6px; }
+.chat-who { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mute,
+.chat-kick {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.chat-mute[aria-pressed="true"] { background: var(--surface-strong); }
+.chat-kick.asking { border-color: var(--error); color: var(--error); }
+.net-players li .chat-kick { margin-left: 8px; }
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.chat-line strong { color: var(--muted-strong); font-weight: normal; }
+.chat-line.mine { align-self: flex-end; text-align: right; color: var(--brand-ink); }
+.chat-line.mine strong { color: var(--brand-ink); }
+.chat-sys { color: var(--muted-strong); font-size: 0.8rem; font-style: italic; }
+.chat-quick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.chat-chip {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.chat-form { display: flex; align-items: center; gap: 6px; }
+.chat-count { font-size: 0.72rem; color: var(--muted-strong); white-space: nowrap; }
+.chat-count.full { color: var(--error); }

@@ -35,7 +35,11 @@ export function closeModal(id) {
   if (!document.querySelector(".modal-backdrop:not(.hidden)")) {
     document.body.classList.remove("modal-open");
   }
-  openers.get(id)?.focus?.();
+  // Focus goes back to the opener only if it is still in this window or
+  // nowhere: not if the player has since moved into another field (the
+  // chat box), whose keystrokes the opener's refocus would send to the game.
+  const here = document.activeElement;
+  if (!here || here === document.body || document.getElementById(id).contains(here)) openers.get(id)?.focus?.();
   openers.delete(id);
 }
 
