@@ -158,15 +158,21 @@ is still live. The UI should say what to do next, not describe the other device.
 
 - `new Peer(prefix + code, options)`. On `open`, status `waiting`. On
   `connection`, bind the link.
-- **Single-guest apps: a newcomer replaces the incumbent.** Remove the old link
-  from your records *before* closing it, so its close handler sees a link that is
-  no longer current and stays quiet. In PeerJS 1.5.x `DataConnection.close()`
-  emits `close` synchronously, so the order matters.
+- **Single-guest apps: the seat belongs to the guest's stable player id.** Send
+  that id in `hello`. A newcomer with the seated id replaces the old link (a
+  reload or reconnect); any other newcomer gets `{ type: "full" }` and a flushed
+  close, and the seated guest is not touched. Keep the seat held while its link
+  is down once a game has started, and treat a newcomer with no id as a
+  different player. Remove the old link from your records *before* closing it,
+  so its close handler sees a link that is no longer current and stays quiet. In
+  PeerJS 1.5.x `DataConnection.close()` emits `close` synchronously, so the order
+  matters. On `full` the guest stops reconnecting and says the game is full.
 - **Multi-guest apps: cap the number of seats.** Tell a guest over the cap that
   the session is full, then close their link. Guests get a fresh random peer id
   on every reconnect, so if a guest should keep their seat across a reload, have
   them pass a stable id they keep in `localStorage` in the `metadata` of
-  `peer.connect`, and key seats by that id.
+  `peer.connect`, and key seats by that id. A returning guest with a seated id
+  replaces its own old link even at the cap; only newcomers get `full`.
 - **`unavailable-id` means something else holds the code:** another tab of the
   app, or the broker not yet releasing the id from a page that has just
   reloaded. Publish a fresh code **once**. A second collision in a row is not
@@ -791,8 +797,8 @@ document.addEventListener("visibilitychange", () => {
       `unavailable-id`; a guest can rejoin.
 - [ ] Guest leaves on purpose: the host moves to a new code, and the old code
       now gets "Nobody is hosting with that code".
-- [ ] Single-guest mode, second guest joins: the first is replaced and the code
-      is not retired.
+- [ ] Single-guest mode, third device joins: it is told the game is full and the
+      seated guest stays connected.
 - [ ] Phone locked for a minute, then unlocked: the session reconnects or offers
       Reconnect with the code filled in.
 - [ ] Offline: the app opens and works, and pairing says it needs a connection.

@@ -225,6 +225,19 @@ class Connection extends EventTarget {
   }
 }
 
+/* ---- seats ---- */
+
+// What a hello does. `held` is the seated links: [{ id, key }], where key is
+// the guest's stable id (the sid in its connect metadata). The same guest
+// coming back replaces its own old link, even at the cap; anyone else past
+// the cap is turned away.
+export function seatDecision({ maxGuests, held, key }) {
+  const same = key ? held.filter((h) => h.key === key).map((h) => h.id) : [];
+  if (same.length) return { action: "replace", drop: same };
+  if (held.length >= maxGuests) return { action: "full", drop: [] };
+  return { action: "seat", drop: [] };
+}
+
 /* ---- host ---- */
 
 export class Host extends Connection {
@@ -289,22 +302,14 @@ export class Host extends Connection {
       this.refuse(link, "kicked");
       return false;
     }
-    if (this.maxGuests === 1) {
-      // The newcomer replaces the incumbent.
-      for (const old of [...this.links.values()]) this.drop(old);
-    } else {
-      // A guest that comes back, with the stable id it passes in its
-      // metadata, takes over its own seat: the old link may not have
-      // noticed it is gone yet.
-      const sid = link.metadata?.sid;
-      if (typeof sid === "string" && sid) {
-        for (const old of [...this.links.values()]) if (old.metadata?.sid === sid) this.drop(old);
-      }
-      if (this.links.size >= this.maxGuests) {
-        this.refuse(link, "full");
-        return false;
-      }
+    const sid = link.metadata?.sid;
+    const held = [...this.links.values()].map((l) => ({ id: l.peer, key: l.metadata?.sid }));
+    const seat = seatDecision({ maxGuests: this.maxGuests, held, key: typeof sid === "string" ? sid : "" });
+    if (seat.action === "full") {
+      this.refuse(link, "full");
+      return false;
     }
+    for (const id of seat.drop) this.drop(this.links.get(id));
     this.links.set(link.peer, link);
     if (pid) this.pids.set(link.peer, pid);
     this.dispatchEvent(new CustomEvent("join", { detail: { id: link.peer, metadata: link.metadata } }));

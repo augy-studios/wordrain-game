@@ -35,7 +35,7 @@
 //    answer, not a stale one, and a cached run would be somebody else's.
 //    /api/turn hands out relay credentials, which are a spending token.
 
-const VERSION = "wordrain-v22";
+const VERSION = "wordrain-v23";
 
 const SHELL = `wordrain-shell-${VERSION}`;
 
