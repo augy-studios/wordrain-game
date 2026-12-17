@@ -34,6 +34,11 @@ check(loadMatch(s, T + RESUME_MAX_AGE_MS) !== null, "still good at exactly 15 mi
 check(loadMatch(s, T + RESUME_MAX_AGE_MS + 1) === null && !s.map.has(RESUME_KEY), "older than 15 minutes: gone and removed");
 
 s = fake();
+saveMatch(s, { role: "host", code: "BCD234", size: 4, players: [], settings: {} }, T);
+got = loadMatch(s, T + 1000);
+check(got?.role === "host" && got.size === 4 && got.players.length === 0, "a party host record comes back");
+
+s = fake();
 saveMatch(s, { ...match, role: "guest" }, T);
 check(loadMatch(s, T).role === "guest", "a guest match comes back as a guest");
 

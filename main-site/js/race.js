@@ -587,7 +587,7 @@ function renderHostLobby() {
   const players = standings(0).map((p) => ({ ...p, here: p.here }));
   listPlayers($("netPlayers"), players, { kick: true });
   updateChat();
-  $("netResumeNote").textContent = `Reopened your online match: players can rejoin with code ${code}.`;
+  $("netResumeNote").textContent = `Reopened your game. Players can rejoin with code ${code}.`;
   $("netResumeNote").classList.toggle("hidden", !reopened);
   const here = H.seats.filter((s) => s.here).length;
   $("netCount").textContent = `${H.seats.length} of ${MAX_PLAYERS} players`;
@@ -1678,6 +1678,13 @@ function matchFailed(message = "") {
 // as for any party. The host starts the race by hand; there is no timer.
 const REOPEN_FOR_MS = JOIN_GIVE_UP_MS;
 
+// So a reload hosts this code again, like a reopened online match.
+function keepPartyForReload() {
+  const base = tabStore() && loadMatch(tabStore());
+  if (base?.role === "host" && base.code === code) return;
+  rememberMatch({ role: "host", code, size: MAX_PLAYERS, players: [], settings: {} });
+}
+
 function resumeOnlineMatch() {
   if (role || !tabStore()) return;
   const m = loadMatch(tabStore());
@@ -1687,7 +1694,7 @@ function resumeOnlineMatch() {
     reopened = true;
     reopening = { since: performance.now() };
     startHosting(m.code);
-    setStatus("Reopening your online match.");
+    setStatus("Reopening your game.");
   } else {
     // The host may be reloading too: the match flow's own retry covers it.
     online = {
@@ -1718,12 +1725,12 @@ function retryReopen() {
   old?.close();
   if (waited >= REOPEN_FOR_MS) {
     reopening = null;
-    renderStatus({ status: "error", message: "Could not reopen your online match. Its code is still in use." });
+    renderStatus({ status: "error", message: "Could not reopen your game. Its code is still in use." });
     forgetMatch();
     reopened = false;
     return;
   }
-  setStatus("Reopening your online match.");
+  setStatus("Reopening your game.");
   setTimeout(() => {
     if (role === "host" && !host && reopening) startHosting(code);
   }, JOIN_RETRY_MS);
@@ -1855,7 +1862,10 @@ export function initRace({ game: g }) {
 
   // Reloading or leaving: tell the guests, so they rejoin instead of freezing.
   window.addEventListener("pagehide", () => {
-    if (role === "host") host?.send({ type: "host-reload" });
+    if (role !== "host" || !host) return;
+    if (H && (H.phase === "race" || H.seats.some((x, i) => i > 0 && x.peer))) keepPartyForReload();
+    else if (!online) forgetMatch();
+    host.send({ type: "host-reload" });
   });
 
   const remembered = readStored(LAST_CODE_KEY);
