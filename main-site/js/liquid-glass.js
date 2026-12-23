@@ -541,7 +541,9 @@ export function createLiquidGlass(options = {}) {
           const half = Math.min(s.w, s.h) / 2;
           return [s.alpha, Math.min(half, Math.max(10, Math.min(24, Math.max(...s.radii)))), s.frost, Math.min(1, Math.max(0, (half - 24) / 120))];
         }));
-        gl.uniform1f(at.uMerge, list.length > 1 ? opt.mergeDistance : 0);
+        // glass-blobs.js asks for a longer reach while drops are moving.
+        const reach = Math.max(opt.mergeDistance, Number(list[0].group.getAttribute("data-drop-reach")) || 0);
+        gl.uniform1f(at.uMerge, list.length > 1 ? reach : 0);
         gl.uniform2f(at.uLight, opt.light[0] / length, opt.light[1] / length);
         gl.uniform3f(at.uTouch, touch.x, touch.y, touch.power);
         gl.uniform1f(at.uFringe, level > 0 ? 0 : 0.035);

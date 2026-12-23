@@ -45,7 +45,7 @@ liquid glass over the game's canvas, to `docs/liquid-glass-spec.md` at the
 repo root; `game.js` paints the page's colour into the canvas so there is a
 picture to bend. The panels, windows, chat and update bar lie over other parts
 of the page, so they bend the page itself in Chromium and are frosted
-elsewhere. `js/liquid-glass.js`, `js/glass-page.js` and `css/liquid-glass.css`
+elsewhere. `js/liquid-glass.js`, `js/glass-page.js`, `js/glass-blobs.js` and `css/liquid-glass.css`
 are copied from the spec unchanged; `js/glass.js` says what is glass here.
 Graphics Low in Settings brings back the plain frosted glass.
 
