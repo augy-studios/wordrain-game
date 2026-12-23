@@ -11,6 +11,7 @@ import { Recording } from "./replay.js";
 import { cleanSeed, makeSeed } from "./seed.js";
 import { BASE_RADIUS, Field, PILL_GAP, PILL_HEIGHT, PILL_PAD, lowest } from "./sim.js";
 import { normalizeWords } from "./words.js";
+import { initGlass } from "./glass.js";
 
 const WORDLIST_URL = "/wordlist.json";
 
@@ -872,7 +873,7 @@ export function initGame() {
   // runs on down behind the controls to the foot of the screen.
   function drawReplay() {
     const f = rec.frames[replay.frame];
-    ctx.clearRect(0, 0, width, height);
+    clearField();
     const room = replayBar.getBoundingClientRect().top - 8 - play.top;
     const fieldHeight = Math.max(1, f.bottom - f.top);
     const s = clamp(Math.min(room / fieldHeight, width / f.width), 0.2, 1);
@@ -1041,8 +1042,15 @@ export function initGame() {
     }
   }
 
+  // The page's colour painted in, not left clear: the glass copies this
+  // canvas, and would see clear as black.
+  function clearField() {
+    ctx.fillStyle = rgba(palette.page);
+    ctx.fillRect(0, 0, width, height);
+  }
+
   function draw() {
-    ctx.clearRect(0, 0, width, height);
+    clearField();
     if (remote) {
       // A guest draws what the host last sent, carried on to now.
       const v = remote.view(performance.now());
@@ -1131,6 +1139,8 @@ export function initGame() {
     state.wavePhase += 80 * (1 + state.level * 0.05) * dt * (moving ? 1 : 0.2);
     if (replay.on) drawReplay();
     else draw();
+    // In the same task as the drawing.
+    glass.frame(now);
   }
 
   /* ---- Start ---- */
@@ -1275,6 +1285,7 @@ export function initGame() {
     newGame();
   }
 
+  const glass = initGlass(canvas);
   loadWords();
   newGame();
   requestAnimationFrame(frame);

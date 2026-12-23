@@ -1164,3 +1164,29 @@ body.chat-open .vkeyboard { visibility: hidden; }
 .chat-form { display: flex; align-items: center; gap: 6px; }
 .chat-count { font-size: 0.72rem; color: var(--muted-strong); white-space: nowrap; }
 .chat-count.full { color: var(--error); }
+
+/* ---- liquid glass (js/glass.js) ---- */
+.hud-right .glass-btn,
+.tray-tab,
+#typingDock .glass-btn { --lg-tint: color-mix(in srgb, var(--bg) 58%, transparent); --lg-frost: 6; }
+#typingDock .buffer { --lg-tint: var(--glass-read); --lg-frost: 8; }
+#typingDock .buffer.shake { --lg-tint: color-mix(in srgb, var(--error) 18%, var(--glass-read)); }
+.vkeyboard,
+.replay-bar { --lg-tint: var(--glass-read); --lg-frost: 12; }
+.chat-btn { --lens-tint: color-mix(in srgb, var(--bg) 70%, transparent); }
+.chat-panel { --lens-tint: var(--glass-read); --lens-tint-large: var(--glass-read); }
+.overlay .modal,
+.modal-backdrop .modal { --lens-tint-large: color-mix(in srgb, var(--bg) 82%, transparent); }
+:root:not([data-mode="dark"]) :is(.overlay, .modal-backdrop) .modal { --lens-tint-large: color-mix(in srgb, var(--bg) 88%, transparent); }
+
+/* The backdrop only dims, so the panel's glass can see the game. */
+.liquid-glass :is(.overlay, .modal-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 0.2s ease, visibility 0s linear 0s;
+}
+.liquid-glass :is(.overlay, .modal-backdrop).hidden {
+  opacity: 1;
+  background-color: transparent;
+  transition: background-color 0.18s ease, visibility 0s linear 0.18s;
+}

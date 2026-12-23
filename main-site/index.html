@@ -55,6 +55,7 @@
     <!-- Jua and the drop words' Nova Round are self-hosted, so the first offline visit has them too. -->
     <link rel="preload" href="/fonts/jua-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/fonts/nova-round-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/css/liquid-glass.css">
     <link rel="stylesheet" href="/css/theme.css">
     <link rel="stylesheet" href="/css/style.css">
     <meta name="theme-color" content="#ccffcc" />
@@ -460,6 +461,13 @@
                 <button class="mode-btn" type="button" data-keyboard="always" aria-pressed="false">Always</button>
                 <button class="mode-btn" type="button" data-keyboard="never" aria-pressed="false">Never</button>
             </div>
+
+            <p class="modal-section-label">Graphics</p>
+            <div class="mode-toggle" role="group" aria-label="Graphics quality">
+                <button class="mode-btn" type="button" data-glass-quality="high" aria-pressed="true">High</button>
+                <button class="mode-btn" type="button" data-glass-quality="low" aria-pressed="false">Low</button>
+            </div>
+            <p class="mode-note">High is liquid glass. Low is plain frosted glass, for a slower device.</p>
 
             <p class="mode-note">
                 The leaderboard name is filled in whenever you add a game, so it is always the last one you

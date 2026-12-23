@@ -12,7 +12,7 @@ functions.
 | `manifest.json` | PWA manifest. |
 | `wordlist.json` | The words, bucketed by length: `{ "4": [...], "5": [...] }`. A flat `{ "words": [...] }` works too. |
 | `api/` | The leaderboard API and the relay credentials, below. Vercel does not route `api/_lib/`. |
-| `css/` | `theme.css` is the uwuapps theme system verbatim; `style.css` is this app's layout. |
+| `css/` | `theme.css` is the uwuapps theme system verbatim; `style.css` is this app's layout; `liquid-glass.css` is the liquid glass, unchanged from the spec. |
 | `js/` | ES modules. `app.js` is the entry point; every file must be in `PRECACHE` in `sw.js`. `rules.js` is also imported by `api/`, so keep it free of anything browser only. `sim.js` is one field of the game with no DOM, which `game.js` draws and the host of a network race runs for every guest. `net.js`, `race.js` and `qr.js` are the network races, below. |
 | `fonts/` | Jua, and Nova Round for the drop words, self-hosted, with their licences. |
 | `images/` | Manifest screenshots. |
@@ -37,6 +37,17 @@ keys back.
 restart, `Backspace` edit, `Esc` clear. In a network race `Space`, `F1` and `F2` do
 nothing. Letters that match no falling word are ignored, and the typing box
 shakes.
+
+## Liquid glass
+
+The pause button, tray, typing box, on-screen keyboard and replay bar are
+liquid glass over the game's canvas, to `docs/liquid-glass-spec.md` at the
+repo root; `game.js` paints the page's colour into the canvas so there is a
+picture to bend. The panels, windows, chat and update bar lie over other parts
+of the page, so they bend the page itself in Chromium and are frosted
+elsewhere. `js/liquid-glass.js`, `js/glass-page.js` and `css/liquid-glass.css`
+are copied from the spec unchanged; `js/glass.js` says what is glass here.
+Graphics Low in Settings brings back the plain frosted glass.
 
 **Words:** `js/words.js` picks each one. Lengths start at 4 to 6 letters and
 widen to 5 to 9 over four minutes, with a short one now and then. A long

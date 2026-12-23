@@ -35,7 +35,7 @@
 //    answer, not a stale one, and a cached run would be somebody else's.
 //    /api/turn hands out relay credentials, which are a spending token.
 
-const VERSION = "wordrain-v24";
+const VERSION = "wordrain-v25";
 
 const SHELL = `wordrain-shell-${VERSION}`;
 
@@ -51,6 +51,7 @@ const KEEP = new Set([SHELL]);
 const PRECACHE = [
   "/",
 
+  "/css/liquid-glass.css",
   "/css/theme.css",
   "/css/style.css",
 
@@ -61,6 +62,9 @@ const PRECACHE = [
   "/js/chat-host.js",
   "/js/chat.js",
   "/js/game.js",
+  "/js/glass.js",
+  "/js/glass-page.js",
+  "/js/liquid-glass.js",
   "/js/icons.js",
   "/js/leaderboard.js",
   "/js/matchmaking.js",
